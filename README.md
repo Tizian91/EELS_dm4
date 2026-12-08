@@ -235,6 +235,30 @@ oder manuell:
 
 In VS Code: Run-and-Debug-Konfiguration **„EELS GUI starten"** auswaehlen und F5.
 
+## Als Windows-Programm (exe) bauen
+
+Fuer Rechner ohne Python: `build_exe.ps1` baut mit PyInstaller den Ordner
+`dist\EELS-Auswertung\` (~630 MB) mit `EELS-Auswertung.exe`. Den ganzen Ordner
+weitergeben (z. B. als ZIP); auf dem Zielrechner ist keine Installation noetig.
+
+1. Einmalig eine eigene Build-Umgebung anlegen (die Arbeitsumgebung bleibt
+   unberuehrt):
+   ```powershell
+   conda create -n EELS-build -c conda-forge python=3.11 hyperspy=2.4.0 exspy=0.3.2 `
+     pyqt=5.15 matplotlib=3.10 numpy=2.4 h5py dask numba scipy scikit-image `
+     markdown-it-py=4.3 pooch pyinstaller
+   ```
+2. `./build_exe.ps1` (Fehlersuche: `./build_exe.ps1 -Console`, mit Konsolenfenster).
+3. Pruefen: `dist\EELS-Auswertung\EELS-Auswertung.exe --selftest <Ordner mit LL.dm4 + HL.dm4>`
+   testet ohne Fenster EELS-Plugin, GOS, Hauptfenster, Laden, Fit, at%-Karten und
+   Speichern/Laden (Exitcode 0 = bestanden).
+
+Hinweise: Die GOS-Datenbank „dft" (~41 MB) wird mitgepackt, wenn sie im lokalen
+pooch-Cache liegt (also nach mindestens einem Fit in der Entwicklungsumgebung);
+der erste Fit braucht dann kein Internet. Ohne Konsole schreibt die exe ihre
+Ausgaben nach `%LOCALAPPDATA%\EELS-Auswertung\eels.log`. Konfiguration:
+`packaging/eels.spec`, Starter: `packaging/launch_eels.py`.
+
 ## Aufbau
 
 ```

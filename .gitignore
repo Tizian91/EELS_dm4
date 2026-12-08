@@ -24,3 +24,7 @@ desktop.ini
 # Interne Doku (enthaelt Mess-Befunde, nicht veroeffentlichen)
 CLAUDE.md
 Manual_intern.md
+
+# PyInstaller-Build (build_exe.ps1)
+build/
+dist/
