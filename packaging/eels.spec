@@ -19,6 +19,8 @@ CONSOLE = os.environ.get("EELS_CONSOLE") == "1"
 datas = [
     (os.path.join(ROOT, "Manual.md"), "."),
     (os.path.join(ROOT, "README.md"), "."),
+    (os.path.join(ROOT, "LICENSE"), "."),
+    (os.path.join(ROOT, "THIRD_PARTY_NOTICES.md"), "."),
 ]
 binaries = []
 hiddenimports = []
@@ -55,7 +57,7 @@ a = Analysis(
     hiddenimports=hiddenimports + ["eels_app", "eels_app.main"],
     hookspath=[],
     runtime_hooks=[],
-    excludes=["distributed", "tkinter", "PyQt6", "PySide2", "PySide6",
+    excludes=["distributed", "tkinter", "PyQt6", "PySide2", "PySide6", "shiboken6",
               "IPython", "ipykernel", "jupyter_client", "notebook"],
     noarchive=False,
 )

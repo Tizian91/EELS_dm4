@@ -40,5 +40,10 @@ $ErrorActionPreference = "Continue"
 $ErrorActionPreference = "Stop"
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller fehlgeschlagen ($LASTEXITCODE)" }
 
+# Lizenz + Fremdkomponenten-Hinweise sichtbar neben die exe legen
+$out = Join-Path $here "dist\EELS-Auswertung"
+Copy-Item (Join-Path $here "LICENSE") (Join-Path $out "LICENSE.txt") -Force
+Copy-Item (Join-Path $here "THIRD_PARTY_NOTICES.md") $out -Force
+
 Write-Host ""
 Write-Host "Fertig: $here\dist\EELS-Auswertung\EELS-Auswertung.exe"

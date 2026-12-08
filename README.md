@@ -295,3 +295,17 @@ waere, `distributed`/`tornado` in der Umgebung zu reparieren oder zu
 deinstallieren, falls es nicht gebraucht wird.
 ```
 ```
+
+## Lizenz
+
+Copyright (C) 2026 Tizian91
+
+Dieses Programm ist freie Software: Sie koennen es unter den Bedingungen der
+**GNU General Public License Version 3** (oder, nach Ihrer Wahl, jeder
+spaeteren Version), wie von der Free Software Foundation veroeffentlicht,
+weitergeben und/oder veraendern. Es wird in der Hoffnung verbreitet, dass es
+nuetzlich ist, aber **ohne jede Gewaehrleistung**. Details: [`LICENSE`](LICENSE).
+
+Verwendete Fremdkomponenten (u. a. HyperSpy, exspy, PyQt5, Qt) und die
+mitgelieferte GOS-Datenbank (Segger, Guzzinati, Kohl, CC BY 4.0) sind in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) aufgefuehrt.
