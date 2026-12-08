@@ -1,0 +1,34 @@
+# conda-Umgebung fuer die EELS-GUI (Stand 2026-11-20, Windows).
+#
+# Neu anlegen:      conda env create -f environment.yml
+# Aktualisieren:    conda env update -n HyperSpy -f environment.yml
+#
+# Versionen der Kernpakete sind festgehalten, damit Fits/Quantifizierung
+# reproduzierbar bleiben (HyperSpy/exspy-Verhalten aendert sich zwischen
+# Versionen - siehe CLAUDE.md, "Kritische Eigenheiten").
+name: HyperSpy
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  # --- Kern (von der GUI benoetigt) ---
+  - hyperspy=2.4.0
+  - exspy=0.3.2
+  - pyqt=5.15
+  - matplotlib=3.10
+  - numpy=2.4
+  - h5py
+  - dask
+  - markdown-it-py=4.3      # Doku-Anzeige (Qt-setMarkdown schneidet lange Texte ab)
+  # --- Optional: Notebooks / alte Skripte (scr/) ---
+  - hyperspy-gui-traitsui
+  - ipykernel
+  - dill                    # nur scr/Sample.py
+  - squarify
+  - plotly
+  - pip
+  - pip:
+      - scipy==1.17.1       # in der Original-Umgebung per pip installiert
+      - scikit-image==0.26.0
+      - kaleido==0.2.1      # plotly-Bildexport
+      - pyarrow==23.0.1

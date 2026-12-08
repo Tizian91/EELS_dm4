@@ -1,0 +1,17 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "EELS GUI starten",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "eels_app.main",
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}",
+            "python": "C:\\Users\\uk008135\\AppData\\Local\\miniconda3\\envs\\HyperSpy\\python.exe",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}"
+            }
+        }
+    ]
+}

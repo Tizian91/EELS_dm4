@@ -1,0 +1,26 @@
+# Messdaten und gespeicherte Sessions (gross, nicht oeffentlich)
+Sample/
+example_data/
+sample_saves/
+*.dm3
+*.dm4
+*.emd
+*.hspy
+*.dill
+
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Editor / OS
+.vscode/settings.json
+Thumbs.db
+desktop.ini
+
+# Lokale Claude-Einstellungen
+.claude/settings.local.json
+
+# Interne Doku (enthaelt Mess-Befunde, nicht veroeffentlichen)
+CLAUDE.md
+Manual_intern.md
