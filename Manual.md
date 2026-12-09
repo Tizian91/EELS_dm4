@@ -993,8 +993,18 @@ ausgeschlossenen Bereiche (§7) weg.
      Umbenennen einer ROI zieht ihre festgehaltenen Kurven mit.
    - **„Normieren: Fläche Onset + … eV"** teilt jede Kurve durch die Fläche
      ihrer Netto-Kante im Fenster (Standard +30 … +50 eV, hinter der
-     Feinstruktur und vor der nächsten Kante). So werden ROIs unterschiedlicher
-     Dicke bzw. Pixelzahl in der **Form** vergleichbar.
+     Feinstruktur und vor der nächsten Kante). Danach hat jede Kurve dort die
+     Fläche 1; Unterschiede außerhalb des Fensters sind Unterschiede in der
+     **Form** (Peaklagen, relative Peakhöhen) — unabhängig von Dicke und
+     Elementmenge. Die Pixelzahl spielt keine Rolle (die Kurven sind schon
+     Mittelwerte), sie bestimmt nur das Rauschen.
+   - **„Fenster zeigen"** (Standard an) hinterlegt das Normierfenster im Plot
+     grau, je Kante (Onset) ein Band, auch bei ausgeschaltetem Normieren. So
+     prüfst du schnell, ob das Fenster hinter der Feinstruktur und vor der
+     nächsten Kante liegt (Kanten-Marker). Der Plot wird dafür nach rechts bis
+     etwa 15 eV hinter das Fenster erweitert, damit die nächste Kante
+     sichtbar ist. Das Band ist nur Anzeige: Es landet weder
+     im CSV noch im Figuren-Editor.
    - **„CSV …"** exportiert die angehakten Einträge: oben die Einstellungen, darunter
      je Eintrag Energie- und Netto-Spalte (normiert, wenn Normieren an ist).
      Für Abbildungen: Figuren-Editor des Plots.

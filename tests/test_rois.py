@@ -519,6 +519,22 @@ class TestRoiTab(unittest.TestCase):
         self.assertEqual(np.shape(y), np.shape(e0["net"]))
         with self.assertRaises(ValueError):
             elmod.normalized(e0, [5000.0, 5010.0])
+        # Normierfenster als graues Band im Plot (an/aus), nicht in den Daten
+        from matplotlib.patches import Polygon, Rectangle
+        p = tab.elnes_panel
+
+        def bands():
+            return [a for a in p.canvas.ax.patches
+                    if isinstance(a, (Polygon, Rectangle))]
+        p.chk_norm_show.setChecked(True)
+        p.replot()
+        self.assertGreaterEqual(len(bands()), 1)
+        self.assertGreaterEqual(p.canvas.ax.get_xlim()[1],
+                                float(e0["onset"]) + p.norm_hi.value())
+        n_series = len(p.canvas.current_spec()["series"])
+        p.chk_norm_show.setChecked(False)
+        self.assertEqual(len(bands()), 0)
+        self.assertEqual(len(p.canvas.current_spec()["series"]), n_series)
         # Speichern / Laden
         with tempfile.TemporaryDirectory() as d:
             elmod.save(s, d)

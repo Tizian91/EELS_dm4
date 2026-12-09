@@ -79,8 +79,8 @@ class ElnesPanel(QWidget):
         self.chk_norm.setToolTip(
             "Jede Kurve durch die Fläche ihrer Netto-Kante im Fenster "
             "(relativ zum Onset) teilen - macht ROIs unterschiedlicher Dicke "
-            "bzw. Pixelzahl in der FORM vergleichbar. Das Fenster sollte hinter "
-            "der Feinstruktur liegen und vor der nächsten Kante enden.")
+            "bzw. Elementmenge in der FORM vergleichbar. Das Fenster sollte "
+            "hinter der Feinstruktur liegen und vor der nächsten Kante enden.")
         self.chk_norm.toggled.connect(lambda *_: self.replot())
         opt.addWidget(self.chk_norm)
         self.norm_lo = QDoubleSpinBox()
@@ -95,6 +95,14 @@ class ElnesPanel(QWidget):
         opt.addWidget(self.norm_lo)
         opt.addWidget(QLabel("…"))
         opt.addWidget(self.norm_hi)
+        self.chk_norm_show = QCheckBox("Fenster zeigen")
+        self.chk_norm_show.setChecked(True)
+        self.chk_norm_show.setToolTip(
+            "Normierfenster im Plot grau hinterlegen (je Onset ein Band) - zum "
+            "Prüfen, ob es hinter der Feinstruktur und vor der nächsten Kante "
+            "liegt. Nur Anzeige: nicht im CSV und nicht im Figuren-Editor.")
+        self.chk_norm_show.toggled.connect(lambda *_: self.replot())
+        opt.addWidget(self.chk_norm_show)
         opt.addStretch(1)
         tv.addLayout(opt)
         self.lbl_preview = QLabel("")
@@ -161,7 +169,7 @@ class ElnesPanel(QWidget):
         return [float(self.norm_lo.value()), float(self.norm_hi.value())]
 
     def _norm_changed(self) -> None:
-        if self.chk_norm.isChecked():
+        if self.chk_norm.isChecked() or self.chk_norm_show.isChecked():
             self.replot()
 
     # ------------------------------------------------------------------
@@ -399,7 +407,18 @@ class ElnesPanel(QWidget):
         self.canvas.ax.legend(fontsize=7)
         self.canvas.ax.axhline(0, color="0.6", lw=0.6)
         onsets = [float(e.get("onset") or 0.0) for e, _, _ in curves]
-        self.canvas.ax.set_xlim(min(onsets) - 20, max(onsets) + 35)
+        x_hi = max(onsets) + 35
+        if self.chk_norm_show.isChecked():
+            lo, hi = sorted((float(self.norm_lo.value()),
+                             float(self.norm_hi.value())))
+            # +15 eV: naechste Kante (Marker) hinter dem Fenster sichtbar
+            x_hi = max(x_hi, max(onsets) + hi + 15)
+            for on in sorted({round(o, 1) for o in onsets}):
+                self.canvas.ax.axvspan(
+                    on + lo, on + hi, color="0.5",
+                    alpha=0.18 if self.chk_norm.isChecked() else 0.10,
+                    lw=0, zorder=0, label="_nolegend_")
+        self.canvas.ax.set_xlim(min(onsets) - 20, x_hi)
         els = []
         for e, _, _ in curves:
             more = None
