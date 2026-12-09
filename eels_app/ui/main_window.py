@@ -131,7 +131,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.quant_tab, "Quantifizierung")
         self.tabs.addTab(self.plasmon_tab, "Plasmon")
         self.tabs.addTab(self.inspect_tab, "Pixel-Inspektor")
-        self.tabs.addTab(self.roi_tab, "ROI-Karten")
+        self.tabs.addTab(self.roi_tab, "ROI")
         self.tabs.addTab(self.reference_tab, "Uebersichtsbilder")
         self.tabs.addTab(self.combine_tab, "Kombinieren")
         self.tabs.currentChanged.connect(self._on_tab_changed)

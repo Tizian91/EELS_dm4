@@ -250,6 +250,8 @@ class EELSSession:
         # roi/); roi_location = (a,c,b,d) im vollen SI. Nur EIN ROI je Session.
         self.roi_session: Any = None
         self.roi_location: Any = None
+        # Benannte ROIs (Rechtecke) mit Ergebnissen je Modell - s. core/rois.py.
+        self.rois: List[Dict[str, Any]] = []
 
         # Multi-Modell-Unterstuetzung:
         # _models: {name -> ModelInstance}, geordnet (Einfuegereihenfolge erhalten).
@@ -472,7 +474,7 @@ class EELSSession:
         "zlp_aligned", "calibrated", "plasmon_params",
         "notes", "roi_location", "pca_params",
         "manual_metadata", "processing",
-        "excluded_regions", "exclusion_enabled", "crossconv",
+        "excluded_regions", "exclusion_enabled", "crossconv", "rois",
     )
 
     def save(self, path: str) -> str:
@@ -758,6 +760,12 @@ class EELSSession:
                 sess.roi_session = EELSSession.load(roi_dir)
             except Exception:  # noqa: BLE001
                 sess.roi_session = None
+        # Aeltere Sessions: einzelne ROI-Karte als benannte ROI uebernehmen.
+        try:
+            from . import rois as _rois
+            _rois.migrate_legacy(sess)
+        except Exception:  # noqa: BLE001
+            pass
 
         return sess
 

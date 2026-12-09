@@ -9,7 +9,7 @@ Schritt-für-Schritt von den Rohdaten bis zu den fertigen Atomprozent-Karten.
 - Im VS-Code-Terminal: `./run_gui.ps1`
   (oder Run-and-Debug → **„EELS GUI starten"** → F5)
 - Es öffnet sich das Fenster mit den Reitern **Vorverarbeitung**,
-  **Quantifizierung**, **Plasmon**, **Pixel-Inspektor**, **ROI-Karten**,
+  **Quantifizierung**, **Plasmon**, **Pixel-Inspektor**, **ROI**,
   **Übersichtsbilder** und **Kombinieren**.
 - In der **Werkzeugleiste** oben sitzt der Umschalter **„HL-Anzeige: PCA-
   entrauscht"** (auch im Menü **Ansicht**). Er ist erst aktiv, nachdem du in der
@@ -792,7 +792,7 @@ geglättet/verschoben hat, bei Rohkarten, weil das Einzelpixel zu wenig Signal h
 Am besten ein ROI in einem homogenen Bereich wählen. Ergebnis steht auch im Protokoll.
 
 > **Ein** Spektrum, **eine** Zusammensetzung. Für eine **Orts-Karte** des Bereichs
-> ist der Reiter **„ROI-Karten"** zuständig (§8a) — nicht verwechseln.
+> ist der Reiter **„ROI"** zuständig (§8a) — nicht verwechseln.
 > Der ROI-Fit baut ein **eigenes** Modell auf dem gemittelten Spektrum. **„Modell
 > erstellen" ist nicht nötig** — er übernimmt die aktuellen Quant-Reiter-
 > Einstellungen. Voraussetzung: **ZLP ausgerichtet** und **Elemente eingetragen**.
@@ -902,31 +902,51 @@ in diesem Bereich **kein nachweisbares N**.
 
 ---
 
-## 8a. ROI-Karten — Teilbereich fitten (Reiter *ROI-Karten*)
+## 8a. ROI — benannte Bereiche auswerten und vergleichen (Reiter *ROI*)
 
-Für **teure Fits auf kleinem Raum**: fitte **nur einen Ausschnitt** pixelweise
-(eigenes Modell auf dem ROI) statt der ganzen Karte. So ist z. B. ein Fit **mit
-Feinstruktur um eine Pore** machbar, für den eine Vollkarte viel zu lange dauern
-würde.
+Arbeitsablauf: **ROI anlegen oder auswählen → Modell wählen → Analyse.** Jede ROI
+ist ein **benanntes Rechteck**, das dauerhaft im Navigator eingeblendet und mit der
+Session gespeichert wird. Ergebnisse gehören immer zum Paar **ROI × Modell** — so
+lässt sich eine ROI mit mehreren Modellen auswerten und mehrere ROIs vergleichen
+(z. B. „Pore 1" gegen „Matrix").
 
-1. Auf dem **Navigator** (links) ein **Rechteck ziehen** (ROI). Die Trennlinie
-   zwischen Navigator und Karten lässt sich **mit der Maus verschieben**.
-2. **„ROI-Karte fitten"** → fittet den Ausschnitt pixelweise mit den
-   **Einstellungen des Quantifizierungs-Reiters** (Elemente, Fit-Bereiche, GOS,
-   **Feinstruktur**, Kalibrierung). Fortschrittsbalken zeigt den Verlauf.
-3. Links **Ergebnis** umschalten (**at% / Roh-Intensität / σ(at%)**). Rechts
-   stehen für die ROI-Karten **dieselben Anzeige-/Export-Werkzeuge wie für die
-   Vollkarten**: Farbskala, gemeinsame Skala, Spalten, Element-Auswahl + at%-
-   Renormierung, Kontrast (2–98 %), Vakuum-Maske, Maßstab, Nullpunkt, RGB-
-   Komposit, **„Bearbeiten & Export …"** (Figuren-Editor) und **CSV-Export**.
-4. Die ROI-Karte **an ihrer echten Position ins Übersichtsbild** legen: Reiter
-   **„Übersichtsbilder"**, dort **Overlay-Quelle „ROI-Karte"** wählen (siehe 8b).
+**1. ROI**
+- Auf dem **Navigator** ein **Rechteck ziehen** → **„+ Auswahl als ROI"** →
+  Namen vergeben. Alle ROIs bleiben farbig mit Namen eingeblendet; die
+  ausgewählte ist durchgezogen und hinterlegt, die übrigen gestrichelt.
+- Klick in der **ROI-Liste** wählt eine ROI aus (Navigator-Markierung und
+  Mittelspektrum folgen). **Umbenennen / Löschen** darunter.
+- Wer direkt nach dem Ziehen fittet, bekommt die Auswahl automatisch als
+  „ROI n" gespeichert — Ergebnisse sind also **immer** einer ROI zugeordnet.
 
-> Nutzt dieselben Einstellungen wie der normale Kartenmodus (aus dem
-> Quant-Reiter). „Modell erstellen" ist **nicht** nötig. Die ROI-Karte (inkl.
-> gefittetem Modell) wird **mit der Session gespeichert** (Unterordner `roi/`).
-> Es gibt **einen** ROI-Fit je Session — ein **neuer ROI-Fit überschreibt** den
-> vorherigen.
+**2. Modell** — Auswahl des Quantifizierungsmodells, dessen Einstellungen
+(Elemente, Bereiche, GOS, Feinstruktur, Kalibrierung) verwendet werden. Mit
+**„Mittelspektrum mit allen Modellen fitten"** wird die ROI in einem Durchgang mit
+jedem Modell ausgewertet, das Elemente hat.
+
+**3. Analyse**
+- **„Mittelspektrum fitten (at% ± σ)"** — mittelt die ROI zu **einem** Spektrum
+  (Rohdaten, hohes S/N) und fittet es. Schnell. Ist das Modell schon als Karte
+  gefittet, prüft das Programm zusätzlich, was die **Karte im selben ROI** liefert
+  (Spalte „Karte-Gegenprobe": ✓ oder ⚠ mit Abweichung, siehe Pixel-Inspektor §8).
+  Ein erneuter Fit desselben Paares ROI × Modell ersetzt nur dieses Ergebnis.
+- **„ROI-Karte fitten (pixelweise)"** — fittet nur die ROI pixelweise (eigenes
+  Modell, z. B. **mit Feinstruktur** um eine Pore). Ergebnis im rechten Reiter
+  **„ROI-Karte"** mit denselben Anzeige-/Export-Werkzeugen wie die Vollkarten
+  (Ergebnis-Art links unter „ROI-Karte: Anzeige"). Ins Übersichtsbild legen:
+  Reiter **„Übersichtsbilder"**, Overlay-Quelle **„ROI-Karte"** (siehe 8b).
+  *Derzeit eine ROI-Karte je Session — ein neuer Karten-Fit ersetzt sie.*
+
+**Ergebnistabelle (rechts, „Ergebnisse (ROI × Modell)")** — eine Zeile je ROI und
+Modell: at% ± σ je Element, Karte-Gegenprobe, **Fingerabdruck** der
+Modell-Einstellungen (mit Vorlagenname, siehe §4 „Modell-Vorlagen") und Zeitpunkt.
+Klick auf eine Zeile wählt ROI und Modell aus. **„Tabelle als CSV …"** exportiert
+alles (Semikolon-getrennt, Dezimalkomma — direkt in Excel). Die Tabelle steht
+auch in der Auswertungs-Zusammenfassung.
+
+> Ältere Sessions mit einer ROI-Karte werden beim Laden als **„ROI 1"** übernommen.
+> Der Fit des Mittelspektrums läuft immer auf den **Rohdaten**, auch wenn das
+> Modell für die Karte auf PCA-Daten eingestellt ist.
 
 ---
 
@@ -953,7 +973,7 @@ durchaus relevant sein.
    Über **Overlay-Quelle** wählen:
    - **Quant-Karte** — die **volle** Quantifizierungs-Karte, in die „Spectrum
      Image"-SI-Box gelegt.
-   - **ROI-Karte** — die im Reiter **ROI-Karten** gefittete Teil-Karte, an ihrer
+   - **ROI-Karte** — die im Reiter **ROI** gefittete Teil-Karte, an ihrer
      **echten Position innerhalb** der SI-Box (z. B. um eine Pore).
 
    Bei mehreren Modellen (§4) wählt **„Modell:"**, aus welchem Modell die Karten

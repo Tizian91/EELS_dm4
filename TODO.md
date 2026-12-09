@@ -30,6 +30,13 @@ Priorisierte Wunschliste (Stand aktuelle Sitzung). Status: [ ] offen,
       Zusammensetzung. *(teilweise: CSV hat Median, angezeigter Mittelwert
       respektiert die Vakuum-Maske; GUI-Median-Umschaltung + ROI-Statistik folgen)*
 
+## ROI als Objekt
+- [x] **Schritt 1** — benannte ROIs (Liste, Navigator-Anzeige, Speichern),
+      Mittelspektrum-Fit je ROI × Modell, Ergebnistabelle + CSV, Bericht.
+- [ ] **Schritt 2** — Pixelkarten je ROI × Modell speichern/auswählen;
+      Übersichtsbild-Overlay wählt ROI + Modell; Pixel-Inspektor nutzt die
+      ROI-Liste statt eigenem Rechteck.
+
 ## PCA (Bewertung + Interpretation)
 - [x] **PCA-Bewertung** — Struktur-Kriterium, Gavish-Donoho-Rauschschwelle,
       Knick, Reiter PCA-Kennzahlen / PCA-Komponenten / PCA-Residuum.

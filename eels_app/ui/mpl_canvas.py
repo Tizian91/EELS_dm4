@@ -731,6 +731,8 @@ class ImageCanvas(_CanvasBase):
         self._rect_cb: Optional[Callable[[float, float, float, float], None]] = None
         self._rect_selector = None
         self._rect_active = False
+        self._boxes: list = []         # dauerhaft gezeigte ROIs (s. set_boxes)
+        self._box_artists: list = []
         self.canvas.mpl_connect("button_press_event", self._on_click)
 
     def plot_map(self, signal: Any, cmap: str = "viridis",
@@ -768,7 +770,47 @@ class ImageCanvas(_CanvasBase):
         self.ax.set_ylabel("y (px)")
         if self._rect_cb is not None:
             self.enable_rect_selection(self._rect_cb)  # nach ax-Neuaufbau neu binden
+        self._box_artists = []
+        self._draw_boxes()
         self.canvas.draw_idle()
+
+    # -- benannte Rechtecke (ROIs) -------------------------------------
+    def set_boxes(self, boxes: list) -> None:
+        """Rechtecke dauerhaft einblenden.
+
+        ``boxes``: Liste ``{x0, y0, x1, y1 (inklusive Pixel), color, label,
+        selected}``. Ersetzt die bisherigen; bleibt nach ``plot_map`` erhalten.
+        """
+        self._boxes = list(boxes or [])
+        self._draw_boxes()
+        self.canvas.draw_idle()
+
+    def _draw_boxes(self) -> None:
+        from matplotlib.patches import Rectangle
+        for a in self._box_artists:
+            try:
+                a.remove()
+            except (ValueError, AttributeError):
+                pass
+        self._box_artists = []
+        if not self.ax.images:
+            return
+        for b in self._boxes:
+            x, y = b["x0"] - 0.5, b["y0"] - 0.5
+            w, h = b["x1"] - b["x0"] + 1, b["y1"] - b["y0"] + 1
+            col = b.get("color") or "tab:red"
+            sel = bool(b.get("selected"))
+            if sel:
+                self._box_artists.append(self.ax.add_patch(Rectangle(
+                    (x, y), w, h, facecolor=col, alpha=0.18, edgecolor="none")))
+            self._box_artists.append(self.ax.add_patch(Rectangle(
+                (x, y), w, h, fill=False, edgecolor=col,
+                lw=2.4 if sel else 1.3, ls="-" if sel else "--")))
+            if b.get("label"):
+                self._box_artists.append(self.ax.annotate(
+                    b["label"], (x, y), xytext=(2, 2),
+                    textcoords="offset points", va="bottom", color=col,
+                    fontsize=8, fontweight="bold" if sel else "normal"))
 
     # -- Interaktion -------------------------------------------------
     def set_click_callback(self, cb: Optional[Callable[[int, int], None]]) -> None:

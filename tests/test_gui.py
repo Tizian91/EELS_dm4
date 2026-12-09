@@ -36,7 +36,7 @@ class TestGuiBuild(unittest.TestCase):
         titles = [self.win.tabs.tabText(i) for i in range(self.win.tabs.count())]
         self.assertEqual(
             titles, ["Vorverarbeitung", "Quantifizierung", "Plasmon",
-                     "Pixel-Inspektor", "ROI-Karten", "Uebersichtsbilder",
+                     "Pixel-Inspektor", "ROI", "Uebersichtsbilder",
                      "Kombinieren"])
 
     def test_busy_flag_default(self):

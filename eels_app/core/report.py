@@ -359,6 +359,7 @@ def build_report(session) -> Dict[str, Any]:
                      if r.get("step") in ("roi_fit", "roi_map_fit", "elnes")],
         "roi_map_session": (getattr(session, "roi_location", None)
                             if roi is not None else None),
+        "rois": [dict(r) for r in getattr(session, "rois", None) or []],
         "notes": getattr(session, "notes", "") or "",
         "processing_log": list(getattr(session, "processing", None) or []),
     }
@@ -501,6 +502,27 @@ def report_markdown(rep: Dict[str, Any]) -> str:
         if comp:
             L.append("- **Zusammensetzung (Mittel ± σ über die Karte):** " + ", ".join(
                 f"{el} {_pm(v[0], v[1])} at%" for el, v in comp.items()))
+        L.append("")
+
+    named = [r for r in rep.get("rois") or [] if r.get("results")]
+    if named:
+        L += ["## ROI-Ergebnisse (Mittelspektrum, Rohdaten-Summe)", ""]
+        els: list = []
+        for r in named:
+            for res in r["results"].values():
+                els += [e for e in res.get("at", {}) if e not in els]
+        L.append("| ROI | Region | Modell | " + " | ".join(
+            f"{e} (at%)" for e in els) + " | Fingerabdruck |")
+        L.append("|" + "---|" * (len(els) + 4))
+        for r in named:
+            reg = (f"x {r.get('x0')}-{r.get('x1')}, "
+                   f"y {r.get('y0')}-{r.get('y1')}")
+            for mname, res in r["results"].items():
+                cells = [_pm(res["at"][e], res.get("sigma", {}).get(e, 0.0))
+                         if e in res.get("at", {}) else "–" for e in els]
+                L.append(f"| {r['name']} | {reg} | {mname} | "
+                         + " | ".join(cells)
+                         + f" | {res.get('fingerprint') or '–'} |")
         L.append("")
 
     roi = rep.get("roi_fits") or []
