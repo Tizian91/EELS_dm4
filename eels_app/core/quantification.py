@@ -1437,6 +1437,57 @@ def roi_map_composition(session: EELSSession, model_name: str,
     }
 
 
+def pixel_map_composition(map_session: Any, loc,
+                          exclude: Optional[List[str]] = None,
+                          k_factors: Optional[Dict[str, float]] = None,
+                          mask: Optional[np.ndarray] = None,
+                          source: str = "raw") -> Optional[Dict[str, Any]]:
+    """Wie :func:`roi_map_composition`, aber aus der PIXELKARTE einer ROI
+    (``fit_roi_maps``-Session auf dem Ausschnitt ``loc=(a,c,b,d)``).
+
+    ``mask`` im vollen Gitter wird auf den Ausschnitt zugeschnitten.
+    Intensitaeten im Ausschnitt mitteln, dann zu at% normieren."""
+    model = getattr(map_session, "model", None)
+    if model is None:
+        return None
+    try:
+        maps = _intensity_maps_from_model(model)
+    except Exception:  # noqa: BLE001
+        return None
+    if not maps:
+        return None
+    a, c, b, d = (int(v) for v in loc)
+    sub = None
+    if mask is not None:
+        m = np.asarray(mask, dtype=bool)
+        if m.ndim == 2 and m.shape[0] >= d and m.shape[1] >= b:
+            sub = m[c:d, a:b]
+    exclude = set(exclude or [])
+    k = k_factors or {}
+    means: Dict[str, float] = {}
+    n_pix = 0
+    for el, im in maps.items():
+        if el in exclude:
+            continue
+        data = np.asarray(im.data, dtype=float)
+        if data.ndim == 1:
+            data = data[np.newaxis, :]
+        if sub is not None and sub.shape == data.shape:
+            vals = data[sub]
+        else:
+            vals = data.ravel()
+        if vals.size == 0:
+            return None
+        n_pix = int(np.isfinite(vals).sum())
+        means[el] = float(np.nanmean(vals)) * float(k.get(el, 1.0))
+    total = sum(means.values())
+    if not means or not np.isfinite(total) or total <= 0:
+        return None
+    return {"at": {el: 100.0 * v / total for el, v in means.items()},
+            "source": "pca" if source == "pca" else "raw",
+            "kind": "pixel", "n_pixels": n_pix}
+
+
 def compare_roi_fit_with_map(roi_at: Dict[str, float],
                              roi_sigma: Dict[str, float],
                              map_comp: Optional[Dict[str, Any]],

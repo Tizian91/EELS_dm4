@@ -786,10 +786,11 @@ class RoiTab(QWidget):
         diff = chk.get("settings_diff") or []
         extra = (f" - Karte mit anderen Einstellungen gefittet "
                  f"({', '.join(diff)})" if diff else "")
+        what = "Pixelkarte" if chk.get("kind") == "pixel" else "Karte"
         if chk.get("flagged"):
-            return (f"  ⚠ Karte ({chk['source']}) weicht ab bei "
+            return (f"  ⚠ {what} ({chk['source']}) weicht ab bei "
                     f"{', '.join(chk['flagged'])}{extra}")
-        return f"  (Karte {chk['source']} stimmt überein{extra})"
+        return f"  ({what} {chk['source']} stimmt überein{extra})"
 
     def _fit(self) -> None:
         """ROI pixelweise fitten (eine ROI-Karte je Session)."""
@@ -822,7 +823,14 @@ class RoiTab(QWidget):
 
         def on_done(res):
             roi, loc = res
-            roimod.store_map(self.session, roi_name, model_name, roi, loc)
+            roimod.store_map(self.session, roi_name, model_name, roi, loc,
+                             cfg=cfg)
+            # Vorhandenes Mittelspektrum-Ergebnis gegen die neue Pixelkarte
+            # pruefen (falls die ganze Karte nicht gefittet ist).
+            try:
+                roimod.refresh_map_check(self.session, roi_name, model_name, cfg)
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"Gegenprobe nicht aktualisiert: {exc}")
             self.log(f"ROI-Karte gefittet: ROI „{roi_name}“, Modell "
                      f"'{model_name}'.")
             self._map_sel = (roi_name, model_name)
@@ -1038,6 +1046,8 @@ class RoiTab(QWidget):
                 tip = ""
                 if chk:
                     src = "PCA" if chk.get("source") == "pca" else "Roh"
+                    if chk.get("kind") == "pixel":
+                        src = f"Pixelkarte {src}"
                     diff = chk.get("settings_diff") or []
                     if diff:
                         ctext = f"≠ Einstellungen ({src})"
@@ -1096,8 +1106,9 @@ class RoiTab(QWidget):
             self._filling = False
         self.lbl_table.setText(
             f"{len(rows)} Zeile(n). Werte: Fit des Mittelspektrums "
-            "(Rohdaten-Summe), at% ± σ. Gegenprobe: Karte des Modells im selben "
-            "ROI. Pixelkarte: pixelweiser ROI-Fit (Zeile wählen → anzeigen)."
+            "(Fit-Signal des Modells), at% ± σ. Gegenprobe: Karte des Modells "
+            "im selben ROI, sonst die Pixelkarte. Pixelkarte: pixelweiser "
+            "ROI-Fit (Zeile wählen → anzeigen)."
             if rows else
             "Noch keine Ergebnisse. ROI wählen → Modell → „Mittelspektrum fitten\".")
 
@@ -1223,7 +1234,26 @@ class RoiTab(QWidget):
     def refresh_models(self) -> None:
         """Nach Aenderungen an den Modellen (neu/umbenannt/geloescht)."""
         self._refresh_model_combo()
+        self.refresh_checks()
         self._refresh_table()
+
+    def refresh_checks(self) -> None:
+        """Karten-Gegenproben aller Ergebnisse neu bestimmen - z. B. nachdem
+        im Quantifizierungs-Reiter die ganze Karte gefittet wurde."""
+        if not self.get_quant_config:
+            return
+        names = set(self.session.model_names())
+        for r in roimod.rois(self.session):
+            for model_name in list((r.get("results") or {})):
+                if model_name not in names:
+                    continue
+                try:
+                    cfg = self.get_quant_config(model_name)
+                    if cfg:
+                        roimod.refresh_map_check(self.session, r["name"],
+                                                 model_name, cfg)
+                except Exception:  # noqa: BLE001 - Anzeige darf nicht scheitern
+                    pass
 
     def _refresh_model_combo(self) -> None:
         """Modell-Combo mit aktuellen Session-Modellen befuellen."""

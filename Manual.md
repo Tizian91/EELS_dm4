@@ -1023,8 +1023,17 @@ Modell bereits als **Karte** gefittet, prüft das Programm, welche
 Zusammensetzung **die Karte in derselben ROI** liefert. Dazu gehören die
 Differenz und die Angabe, ob die Karte auf **Roh-** oder **PCA-Daten** gefittet
 wurde.
-- Der Mittelspektrum-Fit läuft immer auf den **aufsummierten Rohdaten** und ist
-  damit die Referenz: viel Signal, keine PCA.
+- **Ohne Fit der ganzen Karte** dient die **Pixelkarte** der ROI für dieses
+  Modell als Gegenprobe („✓ Pixelkarte Roh" bzw. „⚠ Pixelkarte PCA: …").
+  Reihenfolge egal: Wird die Pixelkarte (oder später die ganze Karte) erst
+  nach dem Mittelspektrum gefittet, aktualisiert sich die Spalte
+  „Karte-Gegenprobe" von selbst (spätestens beim Wechsel in den ROI-Reiter).
+  Die ganze Karte hat Vorrang vor der Pixelkarte.
+- Weg ohne Gesamtkarte: ROI wählen → Modell → **„Mittelspektrum fitten"** und
+  **„Pixelkarte fitten"**. Steht danach weiter „–", gibt es für das Paar
+  ROI × Modell keine Karte.
+- Der Mittelspektrum-Fit läuft auf dem **Mittel aller ROI-Pixel** (Fit-Signal
+  des Modells) und ist damit die Referenz: viel Signal.
 - Die Karten-Zahl wird passend dazu aus den in der ROI **gemittelten
   Intensitäten** gebildet, nicht als Mittel der Pixel-at%.
 - Weicht ein Element um mehr als **2 at%** bzw. **2σ** ab, verfälscht der

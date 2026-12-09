@@ -346,3 +346,47 @@ class TestRoiFitSource(unittest.TestCase):
                                       s.get_model_instance("MoS")),
                                       source="pca"))
         self.assertEqual(got.get("source"), "pca")
+
+
+class TestPixelMapCheck(TestRoiMapMeanCurve):
+    """Gegenprobe gegen die Pixelkarte, wenn die ganze Karte nicht gefittet ist."""
+
+    def test_check_uses_pixel_map_and_refreshes(self):
+        s = self._session()
+        rois.add(s, "duenn", 1, 0, 3, 1)
+        cfg = {"elements": ["S"], "gos": "dft", "fit_ranges": [[140.0, 320.0]],
+               "use_low_loss": False, "method": "fast", "source": "raw"}
+        # Ergebnis ohne jede Karte -> keine Gegenprobe
+        roi = rois.get(s, "duenn")
+        roi.setdefault("results", {})["M1"] = {"at": {"S": 100.0},
+                                               "sigma": {"S": 0.0}}
+        self.assertIsNone(rois.map_check(s, "duenn", "M1", cfg, {"S": 100.0},
+                                         {"S": 0.0}))
+        self.assertFalse(rois.refresh_map_check(s, "duenn", "M1", cfg))
+        mp, loc = q.fit_roi_maps(s, 1, 0, 3, 1, ["S"], gos="dft",
+                                 fit_ranges=[[140.0, 320.0]],
+                                 use_low_loss=False, method="fast")
+        entry = rois.store_map(s, "duenn", "M1", mp, loc, record=False, cfg=cfg)
+        self.assertEqual(entry["source"], "raw")
+        self.assertTrue(rois.refresh_map_check(s, "duenn", "M1", cfg))
+        chk = roi["results"]["M1"]["map_check"]
+        self.assertEqual(chk["kind"], "pixel")
+        self.assertAlmostEqual(chk["at"]["S"], 100.0)
+        self.assertTrue(chk["settings_known"])
+        self.assertEqual(chk["settings_diff"], [])
+        # andere Einstellungen -> ≠ Einstellungen
+        other = dict(cfg, source="pca")
+        chk2 = rois.map_check(s, "duenn", "M1", other, {"S": 100.0}, {"S": 0.0})
+        self.assertIn("Fit-Signal (Roh/PCA)", chk2["settings_diff"])
+
+    def test_pixel_map_composition_mask(self):
+        s = self._session()
+        mp, loc = q.fit_roi_maps(s, 1, 0, 3, 1, ["S"], gos="dft",
+                                 fit_ranges=[[140.0, 320.0]],
+                                 use_low_loss=False, method="fast")
+        m = np.zeros((4, 5), bool)
+        m[0, 1] = m[0, 3] = True    # synthetisch ohne Kante: Summe > 0 waehlen
+        comp = q.pixel_map_composition(mp, loc, mask=m, source="pca")
+        self.assertEqual(comp["n_pixels"], 2)
+        self.assertEqual(comp["source"], "pca")
+        self.assertEqual(comp["kind"], "pixel")

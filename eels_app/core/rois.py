@@ -334,8 +334,12 @@ def _new_map_id(session: EELSSession) -> str:
 
 
 def store_map(session: EELSSession, roi_name: str, model_name: str,
-              map_session: Any, loc, record: bool = True) -> Dict[str, Any]:
-    """Pixelkarte der ROI fuer ``model_name`` ablegen (ersetzt nur dieses Paar)."""
+              map_session: Any, loc, record: bool = True,
+              cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Pixelkarte der ROI fuer ``model_name`` ablegen (ersetzt nur dieses Paar).
+
+    ``cfg``: Fit-Einstellungen der Pixelkarte (fuer die Gegenprobe gespeichert).
+    """
     roi = get(session, roi_name)
     maps = roi.setdefault("maps", {})
     old = maps.get(model_name)
@@ -343,6 +347,13 @@ def store_map(session: EELSSession, roi_name: str, model_name: str,
     fp, tpl = _settings_fingerprint(session, model_name)
     entry = {"id": mid, "loc": [int(v) for v in loc], "time": _now(),
              "fingerprint": fp, "template": tpl}
+    if cfg is not None:
+        from . import quantification as q
+        try:
+            entry["fit_settings"] = q.fit_settings_canonical(cfg)
+            entry["source"] = "pca" if cfg.get("source") == "pca" else "raw"
+        except Exception:  # noqa: BLE001
+            pass
     maps[model_name] = entry
     map_sessions(session)[mid] = map_session
     if record:
@@ -461,13 +472,84 @@ def settings_check(session: EELSSession, model_name: str,
             "differences": q.fit_settings_differences(now, mapped)}
 
 
+def map_check(session: EELSSession, roi_name: str, model_name: str,
+              cfg: Dict[str, Any], comp: Dict[str, float],
+              comp_std: Dict[str, float]) -> Optional[Dict[str, Any]]:
+    """Karten-Gegenprobe des Mittelspektrum-Fits ``comp`` (at%) ± ``comp_std``.
+
+    Quelle: die Karte des Modells (ganze Karte gefittet); sonst die
+    Pixelkarte ROI x Modell. ``None``, wenn es keine von beiden gibt."""
+    from . import quantification as q
+
+    roi = get(session, roi_name)
+    x0, y0, x1, y1 = rect(roi)
+    m = mask_for(session, roi)
+    mask = None if isinstance(m, str) else m
+    kind, check, settings = "map", None, None
+    try:
+        check = q.compare_roi_fit_with_map(
+            comp, comp_std, q.roi_map_composition(
+                session, model_name, x0, y0, x1, y1,
+                exclude=cfg.get("exclude"), k_factors=cfg.get("k_factors"),
+                mask=mask))
+    except Exception:  # noqa: BLE001 - Gegenprobe ist optional
+        check = None
+    if check:
+        settings = settings_check(session, model_name, cfg)
+    else:
+        map_sess, loc = get_map(session, roi_name, model_name)
+        entry = (roi.get("maps") or {}).get(model_name) or {}
+        if map_sess is not None:
+            try:
+                check = q.compare_roi_fit_with_map(
+                    comp, comp_std, q.pixel_map_composition(
+                        map_sess, loc, exclude=cfg.get("exclude"),
+                        k_factors=cfg.get("k_factors"), mask=mask,
+                        source=entry.get("source", "raw")))
+            except Exception:  # noqa: BLE001
+                check = None
+        if check:
+            kind = "pixel"
+            mapped = entry.get("fit_settings")
+            settings = ({"known": True, "differences": q.fit_settings_differences(
+                q.fit_settings_canonical(cfg), mapped)} if mapped
+                else {"known": False, "differences": []})
+    if not check:
+        return None
+    return {"source": check["map"]["source"],
+            "kind": kind,
+            "at": check["map"]["at"],
+            "delta": check["delta"],
+            "flagged": check["flagged"],
+            "settings_known": settings["known"],
+            "settings_diff": settings["differences"]}
+
+
+def refresh_map_check(session: EELSSession, roi_name: str, model_name: str,
+                      cfg: Dict[str, Any]) -> bool:
+    """Gegenprobe eines vorhandenen Mittelspektrum-Ergebnisses neu bestimmen
+    (z. B. nachdem Karte oder Pixelkarte gefittet wurden). True = geaendert."""
+    try:
+        res = (get(session, roi_name).get("results") or {}).get(model_name)
+    except KeyError:
+        return False
+    if not res or not res.get("at"):
+        return False
+    new = map_check(session, roi_name, model_name, cfg, res["at"],
+                    res.get("sigma") or {})
+    if new == res.get("map_check"):
+        return False
+    res["map_check"] = new
+    return True
+
+
 def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
                  cfg: Dict[str, Any]):
     """Mittelspektrum der ROI mit den Einstellungen ``cfg`` des Modells fitten.
 
-    ``cfg`` wie ``QuantTab.quant_config(model_name)``. Der Fit laeuft immer auf
-    den aufsummierten ROHdaten; ist das Modell als Karte gefittet, wird die
-    Karte im selben ROI gegengeprueft. Das Ergebnis wird an der ROI unter dem
+    ``cfg`` wie ``QuantTab.quant_config(model_name)``. Der Fit laeuft auf dem
+    Mittel des Fit-Signals des Modells (``cfg["source"]``: Roh/PCA); Gegenprobe
+    gegen die Karte des Modells bzw. die Pixelkarte (:func:`map_check`). Das Ergebnis wird an der ROI unter dem
     Modellnamen abgelegt und zurueckgegeben, zusammen mit den Kurven fuer die
     Anzeige: ``(result, hl_mean, model_signal, background_or_None)``.
     """
@@ -491,16 +573,7 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
         free_edge_onsets=cfg.get("free_edge_onsets"),
         reference=cfg.get("reference"), with_background=True,
         explicit=cfg.get("explicit"), source=cfg.get("source", "raw"), **extra)
-    check = None
-    try:
-        check = q.compare_roi_fit_with_map(
-            comp, comp_std, q.roi_map_composition(
-                session, model_name, x0, y0, x1, y1,
-                exclude=cfg.get("exclude"), k_factors=cfg.get("k_factors"),
-                mask=None if isinstance(m, str) else m))
-    except Exception:  # noqa: BLE001 - Gegenprobe ist optional
-        check = None
-    settings = settings_check(session, model_name, cfg) if check else None
+    check = map_check(session, roi_name, model_name, cfg, comp, comp_std)
     fp, tpl = _settings_fingerprint(session, model_name)
     result = {
         "kind": "spectrum",
@@ -516,13 +589,7 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
         "n_pixels": n_pixels(roi, session),
         "selection": selection_text(session, roi),
         "tl_window": roi.get("tl_window"),
-        "map_check": ({"source": check["map"]["source"],
-                       "at": check["map"]["at"],
-                       "delta": check["delta"],
-                       "flagged": check["flagged"],
-                       "settings_known": settings["known"],
-                       "settings_diff": settings["differences"]}
-                      if check else None),
+        "map_check": check,
     }
     roi.setdefault("results", {})[model_name] = result
     session.record("roi_result", f"ROI '{roi['name']}' fitted with model "
@@ -572,7 +639,7 @@ def net_edge(session: EELSSession, roi_name: str, model_name: str,
              net_method: str = "model") -> Dict[str, Any]:
     """Netto-Kante von ``isolate`` im Mittelspektrum der ROI (immer gemittelt).
 
-    Rechnet IMMER auf dem Mittel aller Pixel der ROI (Rohdaten) - ein
+    Rechnet IMMER auf dem Mittel aller Pixel der ROI (Fit-Signal) - ein
     Rueckfall auf ein Einzelpixel ist ausgeschlossen. Feinstruktur bleibt beim
     Fit bewusst aus (sonst schluckt sie den gesuchten Peak, s. Pixel-Inspektor
     frueher). Rueckgabe: Dict mit den Kurven (``energy``, ``net``, ``data``,
@@ -690,7 +757,8 @@ def write_csv(session: EELSSession, path: str) -> int:
                  "PCA-Mittel" if res.get("data") == "pca" else "Roh-Mittel"]
                 + [_fmt(res.get("at", {}).get(el)) for el in elements]
                 + [_fmt(res.get("sigma", {}).get(el)) for el in elements]
-                + [chk.get("source", "")]
+                + [("Pixelkarte " if chk.get("kind") == "pixel" else "")
+                   + chk.get("source", "") if chk else ""]
                 + [_fmt((chk.get("delta") or {}).get(el)) for el in elements]
                 + [", ".join(chk.get("flagged") or []),
                    ", ".join(chk.get("settings_diff") or []),
