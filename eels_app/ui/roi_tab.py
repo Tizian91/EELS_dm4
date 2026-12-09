@@ -28,6 +28,7 @@ from PyQt5.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
@@ -76,6 +77,8 @@ class RoiTab(QWidget):
         self._rect = None              # gezogenes, (noch) nicht gespeichertes Rechteck
         self._current: Optional[str] = None   # Name der ausgewaehlten ROI
         self._filling = False          # verhindert Rueckkopplung Liste/Tabelle
+        self._elnes: list = []         # berechnete Netto-Kanten (transient)
+        self._map_sel = None           # (roi, modell) der angezeigten Pixelkarte
 
         root = QHBoxLayout(self)
         root.addWidget(make_split_layout(self._build_controls(),
@@ -114,6 +117,13 @@ class RoiTab(QWidget):
         btn_del.clicked.connect(self._delete_roi)
         row.addWidget(btn_del)
         vr.addLayout(row)
+        btn_whole = QPushButton("+ Gesamte Karte als ROI")
+        btn_whole.setToolTip(
+            "ROI über das ganze Spektrenbild (ausgeschlossene Pixel werden "
+            "nicht mitgemittelt) - z. B. als Bezug für ELNES-Vergleiche.")
+        btn_whole.clicked.connect(self._add_whole)
+        vr.addWidget(btn_whole)
+        vr.addLayout(self._build_tl_window())
         v.addWidget(g_roi, 1)
 
         # 2. Modell
@@ -124,7 +134,7 @@ class RoiTab(QWidget):
             "Welches Quantifizierungsmodell liefert die Fit-Einstellungen\n"
             "(Elemente, GOS, Bereiche, Feinstruktur, Kalibrierung)?")
         self.cfg_model_combo.currentIndexChanged.connect(
-            lambda *_: self._show_mean_preview())
+            lambda *_: (self._sync_elnes_elements(), self._show_mean_preview()))
         vm.addWidget(self.cfg_model_combo)
         self.chk_all_models = QCheckBox("Mittelspektrum mit allen Modellen fitten")
         self.chk_all_models.setToolTip(
@@ -147,8 +157,9 @@ class RoiTab(QWidget):
         self.btn_fit = QPushButton("ROI-Karte fitten (pixelweise)")
         self.btn_fit.setToolTip("Fittet NUR die ROI pixelweise mit den "
                                 "Einstellungen des Modells (inkl. Feinstruktur). "
-                                "Langsamer; Fortschritt unten. Derzeit eine "
-                                "ROI-Karte je Session (neuer Fit ersetzt sie).")
+                                "Langsamer; Fortschritt unten. Je ROI x Modell "
+                                "wird eine Karte gespeichert (ein neuer Fit "
+                                "desselben Paares ersetzt nur diese).")
         self.btn_fit.setEnabled(False)
         self.btn_fit.clicked.connect(self._fit)
         va.addWidget(self.btn_fit)
@@ -158,9 +169,71 @@ class RoiTab(QWidget):
         va.addWidget(self.lbl)
         v.addWidget(g_an)
 
+        # 4. Netto-Kante (ELNES)
+        g_el = QGroupBox("4. Netto-Kante (ELNES)")
+        ve = QVBoxLayout(g_el)
+        r1 = QHBoxLayout()
+        r1.addWidget(QLabel("Element:"))
+        self.elnes_el = QComboBox()
+        self.elnes_el.setToolTip("Element, dessen Kante isoliert wird "
+                                 "(Daten − Untergrund − Nachbarkanten).")
+        self.elnes_el.currentIndexChanged.connect(lambda *_: self._plot_elnes())
+        r1.addWidget(self.elnes_el, 1)
+        ve.addLayout(r1)
+        self.elnes_method = QComboBox()
+        self.elnes_method.addItem("Modell (voll − Element)", "model")
+        self.elnes_method.addItem("Vorkanten-Power-Law", "preedge")
+        self.elnes_method.setToolTip(
+            "Wie Untergrund (und Nachbarkanten) abgezogen werden:\n"
+            "• Modell: voller Fit mit ALLEN Elementen, dann Daten − (Modell ohne "
+            "die Kanten des Elements). Nötig bei überlappenden Kanten "
+            "(N-K auf Mo-M2,3).\n"
+            "• Vorkanten-Power-Law: Power-Law-Fit 30–3 eV vor der Kante, "
+            "extrapoliert. Sauberste ELNES für frei stehende Kanten (S-L2,3 in "
+            "MoS2) - gültig nur bis zur nächsten Kante.")
+        ve.addWidget(self.elnes_method)
+        self.chk_elnes_sub = QCheckBox("Daten + abgezogene Kurven mitzeigen")
+        self.chk_elnes_sub.toggled.connect(lambda *_: self._plot_elnes())
+        ve.addWidget(self.chk_elnes_sub)
+        r2 = QHBoxLayout()
+        self.btn_elnes = QPushButton("Gewählte ROI")
+        self.btn_elnes.setToolTip(
+            "Netto-Kante im Mittelspektrum der ausgewählten ROI (immer über ALLE "
+            "Pixel der ROI gemittelt, Rohdaten). Modell = Auswahl unter 2.")
+        self.btn_elnes.setEnabled(False)
+        self.btn_elnes.clicked.connect(lambda: self._compute_elnes(False))
+        r2.addWidget(self.btn_elnes)
+        btn_all = QPushButton("Alle ROIs")
+        btn_all.setToolTip("Netto-Kante für jede ROI berechnen und überlagern "
+                           "(z. B. Pore vs. Matrix vs. Gesamte Karte).")
+        btn_all.clicked.connect(lambda: self._compute_elnes(True))
+        r2.addWidget(btn_all)
+        btn_clr = QPushButton("Kurven löschen")
+        btn_clr.clicked.connect(self._clear_elnes)
+        r2.addWidget(btn_clr)
+        ve.addLayout(r2)
+        self.lbl_elnes = QLabel("")
+        self.lbl_elnes.setWordWrap(True)
+        ve.addWidget(self.lbl_elnes)
+        v.addWidget(g_el)
+
         # ROI-Karten-Anzeige
         g_map = QGroupBox("ROI-Karte: Anzeige")
         vk = QVBoxLayout(g_map)
+        rk = QHBoxLayout()
+        rk.addWidget(QLabel("Karte:"))
+        self.map_combo = QComboBox()
+        self.map_combo.setToolTip(
+            "Gespeicherte Pixelkarten (ROI · Modell). Auch per Klick auf eine "
+            "Tabellenzeile mit Karte wählbar.")
+        self.map_combo.currentIndexChanged.connect(self._on_map_combo)
+        rk.addWidget(self.map_combo, 1)
+        self.btn_map_del = QPushButton("Löschen")
+        self.btn_map_del.setToolTip("Die angezeigte Pixelkarte verwerfen.")
+        self.btn_map_del.setEnabled(False)
+        self.btn_map_del.clicked.connect(self._delete_map)
+        rk.addWidget(self.btn_map_del)
+        vk.addLayout(rk)
         self.rb_at = QRadioButton("Atomprozent (at%)")
         self.rb_int = QRadioButton("Roh-Intensitaet")
         self.rb_unc = QRadioButton("Unsicherheit σ(at%)")
@@ -169,11 +242,122 @@ class RoiTab(QWidget):
             rb.toggled.connect(self._replot)
             vk.addWidget(rb)
         tip = QLabel("Einblenden ins Übersichtsbild: Reiter „Übersichtsbilder\" "
-                     "(Overlay-Quelle „ROI-Karte\").")
+                     "(Overlay-Quelle „ROI-Karte\", dort ROI · Modell wählen).")
         tip.setWordWrap(True)
         vk.addWidget(tip)
         v.addWidget(g_map)
         return panel
+
+    def _build_tl_window(self) -> QVBoxLayout:
+        """t/λ-Fenster der gewaehlten ROI (Pixel stark abweichender Dicke raus)."""
+        box = QVBoxLayout()
+        r1 = QHBoxLayout()
+        r1.addWidget(QLabel("t/λ-Fenster:"))
+        self.tl_mode = QComboBox()
+        self.tl_mode.addItem("aus", None)
+        self.tl_mode.addItem("Median ± %", "rel")
+        self.tl_mode.addItem("absolut", "abs")
+        self.tl_mode.setToolTip(
+            "Nur Pixel mit passender Dicke mitteln (braucht die Dickenkarte):\n"
+            "• Median ± %: um den Median der ROI - wirft stark abweichende "
+            "Pixel (dicke Säulen, Löcher) heraus.\n"
+            "• absolut: t/λ von–bis - z. B. gleiche Dicke in mehreren Proben.\n"
+            "Ausgeschlossene Pixel (Pixel-Ausschluss) fehlen immer.")
+        self.tl_mode.currentIndexChanged.connect(self._on_tl_mode)
+        r1.addWidget(self.tl_mode, 1)
+        self.btn_tl = QPushButton("Anwenden")
+        self.btn_tl.clicked.connect(self._apply_tl)
+        r1.addWidget(self.btn_tl)
+        box.addLayout(r1)
+        r2 = QHBoxLayout()
+        self.tl_frac = QDoubleSpinBox()
+        self.tl_frac.setRange(1.0, 100.0)
+        self.tl_frac.setValue(15.0)
+        self.tl_frac.setSuffix(" %")
+        self.tl_frac.setDecimals(0)
+        r2.addWidget(self.tl_frac)
+        self.tl_lo = QDoubleSpinBox()
+        self.tl_hi = QDoubleSpinBox()
+        for sp in (self.tl_lo, self.tl_hi):
+            sp.setRange(0.0, 10.0)
+            sp.setDecimals(2)
+            sp.setSingleStep(0.05)
+        self.tl_lo.setPrefix("von ")
+        self.tl_hi.setPrefix("bis ")
+        r2.addWidget(self.tl_lo)
+        r2.addWidget(self.tl_hi)
+        box.addLayout(r2)
+        self.lbl_sel = QLabel("")
+        self.lbl_sel.setWordWrap(True)
+        self.lbl_sel.setStyleSheet("color: #666;")
+        box.addWidget(self.lbl_sel)
+        self._on_tl_mode()
+        return box
+
+    def _on_tl_mode(self, *_) -> None:
+        mode = self.tl_mode.currentData()
+        self.tl_frac.setVisible(mode == "rel")
+        self.tl_lo.setVisible(mode == "abs")
+        self.tl_hi.setVisible(mode == "abs")
+
+    def _load_tl_widgets(self) -> None:
+        """Fenster der gewaehlten ROI in die Bedienelemente laden."""
+        r = roimod.get(self.session, self._current) if self._current else None
+        w = (r or {}).get("tl_window") or {}
+        for wd in (self.tl_mode, self.tl_frac, self.tl_lo, self.tl_hi):
+            wd.blockSignals(True)
+        self.tl_mode.setCurrentIndex(max(0, self.tl_mode.findData(w.get("mode"))))
+        if w.get("mode") == "rel":
+            self.tl_frac.setValue(100.0 * float(w.get("frac", 0.15)))
+        if w.get("mode") == "abs":
+            self.tl_lo.setValue(float(w["lo"]))
+            self.tl_hi.setValue(float(w["hi"]))
+        elif r is not None:
+            # Vorschlag fuer „absolut": Median der ROI ± 15 %
+            try:
+                lo, hi = roimod.tl_range(
+                    self.session, dict(r, tl_window={"mode": "rel",
+                                                      "frac": 0.15}))
+                self.tl_lo.setValue(lo)
+                self.tl_hi.setValue(hi)
+            except Exception:  # noqa: BLE001 - keine Dickenkarte
+                pass
+        for wd in (self.tl_mode, self.tl_frac, self.tl_lo, self.tl_hi):
+            wd.blockSignals(False)
+        self._on_tl_mode()
+        self.lbl_sel.setText(roimod.selection_text(self.session, r) if r else "")
+
+    def _apply_tl(self) -> None:
+        if self._current is None:
+            QMessageBox.information(self, "Hinweis", "Bitte zuerst eine ROI "
+                                    "auswählen (oder anlegen).")
+            return
+        mode = self.tl_mode.currentData()
+        if mode == "rel":
+            window = {"mode": "rel", "frac": self.tl_frac.value() / 100.0}
+        elif mode == "abs":
+            window = {"mode": "abs", "lo": self.tl_lo.value(),
+                      "hi": self.tl_hi.value()}
+        else:
+            window = None
+        try:
+            info = roimod.set_tl_window(self.session, self._current, window)
+        except ValueError as exc:
+            msg = str(exc)
+            if mode == "rel" and "Keine Pixel" in msg:
+                msg += ("\n\nDer Median liegt zwischen zwei Dickenstufen (die "
+                        "ROI besteht etwa zur Hälfte aus dicken und dünnen "
+                        "Pixeln). Ein „absolutes“ Fenster oder ein größerer "
+                        "Prozentwert hilft.")
+            QMessageBox.warning(self, "t/λ-Fenster", msg)
+            return
+        self.log(f"ROI „{self._current}“: " + (info.get("text") or
+                 "kein t/λ-Fenster") + ".")
+        self._refresh_list(select=self._current)
+        self.lbl.setText(self._roi_summary(roimod.get(self.session, self._current)))
+        self._load_tl_widgets()
+        self._show_mean_preview()
+        self._replot()
 
     def _build_view(self) -> QWidget:
         # Links: Navigator (ROIs) oben, Mittel-Spektrum unten. Rechts: Reiter
@@ -239,40 +423,42 @@ class RoiTab(QWidget):
     # ------------------------------------------------------------------
     # Provider fuer das Karten-Panel (ROI-Karte)
     # ------------------------------------------------------------------
+    def _sel_map(self):
+        """``(kartensession, loc)`` der angezeigten Pixelkarte oder (None, None)."""
+        if not self._map_sel:
+            return None, None
+        return roimod.get_map(self.session, *self._map_sel)
+
     def _roi_signal(self):
         """HL-Signal der ROI-Karte (fuer Maske/Massstab im Anzeige-Panel)."""
-        roi = getattr(self.session, "roi_session", None)
+        roi, _ = self._sel_map()
         if roi is not None and roi.has_hl:
             return roi.signal_hl
         return None
 
     def _roi_thickness(self):
         """Dickenkarte der Vollkarte, auf die ROI-Karte zugeschnitten (oder None)."""
-        loc = getattr(self.session, "roi_location", None)
+        _, loc = self._sel_map()
         if not loc or len(loc) != 4:
             return None
         return qmod.thickness_reference(self.session, loc=loc)
 
     def _roi_exclusion(self, shape):
-        """Pixel-Ausschluss (volles SI-Gitter) auf die ROI-Karte verschoben."""
-        from ..core import exclusion as exc
-        loc = getattr(self.session, "roi_location", None)
+        """Ausschluss + t/λ-Fenster der ROI, auf die ROI-Karte zugeschnitten."""
+        _, loc = self._sel_map()
         if not loc or len(loc) != 4:
             return None
-        return exc.keep_mask(self.session, shape, loc=loc)
+        return roimod.map_keep_mask(self.session, self._map_sel[0], shape, loc)
 
     def _roi_model_name(self):
-        roi = getattr(self.session, "roi_session", None)
-        try:
-            return roi.active_model_name() if roi is not None else None
-        except Exception:  # noqa: BLE001
-            return None
+        """Modellname fuer Kennzeichnung/Dicken-Normierung der ROI-Karte."""
+        return self._map_sel[1] if self._map_sel else None
 
     def _export_meta(self) -> dict:
-        loc = getattr(self.session, "roi_location", None)
-        name = next((r["name"] for r in roimod.rois(self.session)
-                     if r.get("map_model") or r.get("legacy_map")), "")
-        return {"quelle": "ROI-Karte", "roi_position": str(loc), "roi": name}
+        _, loc = self._sel_map()
+        roi, model = self._map_sel or ("", "")
+        return {"quelle": "ROI-Karte", "roi_position": str(loc), "roi": roi,
+                "modell": model}
 
     # ------------------------------------------------------------------
     # ROI-Verwaltung
@@ -289,9 +475,12 @@ class RoiTab(QWidget):
         boxes = []
         for r in roimod.rois(self.session):
             x0, y0, x1, y1 = roimod.rect(r)
+            sel = r["name"] == self._current
             boxes.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1,
                           "color": r.get("color"), "label": r["name"],
-                          "selected": r["name"] == self._current})
+                          "selected": sel,
+                          "drop": roimod.dropped_pixels(self.session, r)
+                          if sel else None})
         self.canvas_nav.set_boxes(boxes)
 
     def _refresh_list(self, select: Optional[str] = None) -> None:
@@ -302,9 +491,11 @@ class RoiTab(QWidget):
             for r in roimod.rois(self.session):
                 n_res = len(r.get("results") or {})
                 txt = (f"{r['name']}   ({roimod.label(r)}, "
-                       f"{roimod.n_pixels(r)} px"
+                       f"{roimod.n_pixels(r, self.session)} px"
                        + (f", {n_res} Ergebnis{'se' if n_res != 1 else ''}"
-                          if n_res else "") + ")")
+                          if n_res else "")
+                       + (f", {len(r['maps'])} Karte{'n' if len(r['maps']) != 1 else ''}"
+                          if r.get("maps") else "") + ")")
                 it = QListWidgetItem(_swatch(r.get("color") or "#888888"), txt)
                 it.setData(Qt.UserRole, r["name"])
                 self.roi_list.addItem(it)
@@ -321,7 +512,11 @@ class RoiTab(QWidget):
         has_target = self._current is not None or self._rect is not None
         self.btn_fit_spec.setEnabled(has_target)
         self.btn_fit.setEnabled(has_target)
+        self.btn_elnes.setEnabled(has_target)
         self.btn_add.setEnabled(self._rect is not None)
+        for wd in (self.tl_mode, self.tl_frac, self.tl_lo, self.tl_hi,
+                   self.btn_tl):
+            wd.setEnabled(self._current is not None)
 
     def _on_rect(self, x0, y0, x1, y1) -> None:
         """Neues Rechteck gezogen -> noch unbenannte Auswahl."""
@@ -348,18 +543,26 @@ class RoiTab(QWidget):
             self._rect = None
             r = roimod.get(self.session, name)
             self.lbl.setText(self._roi_summary(r))
+        self._load_tl_widgets()
         self._update_buttons()
         self._update_boxes()
         self._show_mean_preview()
 
     def _roi_summary(self, r: dict) -> str:
         res = r.get("results") or {}
-        lines = [f"ROI „{r['name']}“: {roimod.label(r)}, {roimod.n_pixels(r)} px"]
+        lines = [f"ROI „{r['name']}“: {roimod.label(r)}, "
+                 f"{roimod.n_pixels(r, self.session)} px"]
+        sel = roimod.selection_text(self.session, r)
+        if sel:
+            lines.append(f"Auswahl: {sel}")
         for mname, rr in res.items():
             lines.append(f"• {mname}: " + ", ".join(
                 f"{el} {v:.1f} ± {rr.get('sigma', {}).get(el, 0.0):.1f}"
                 for el, v in rr.get("at", {}).items()))
-        if not res:
+        maps = list((r.get("maps") or {}))
+        if maps:
+            lines.append("Pixelkarten: " + ", ".join(maps))
+        if not res and not maps:
             lines.append("Noch nicht ausgewertet.")
         return "\n".join(lines)
 
@@ -393,26 +596,39 @@ class RoiTab(QWidget):
         except ValueError as exc:
             QMessageBox.warning(self, "Hinweis", str(exc))
             return
+        old = self._current
         self._current = new.strip()
+        for e in self._elnes:
+            if e["roi"] == old:
+                e["roi"] = self._current
+        if self._map_sel and self._map_sel[0] == old:
+            self._map_sel = (self._current, self._map_sel[1])
         self._refresh_list(select=self._current)
         self._refresh_table()
+        self._sync_map_combo()
+        self._plot_elnes()
 
     def _delete_roi(self) -> None:
         if self._current is None:
             return
         r = roimod.get(self.session, self._current)
         n = len(r.get("results") or {})
+        nm = len(r.get("maps") or {})
         msg = f"ROI „{r['name']}“ löschen?"
-        if n:
-            msg += f"\n\nDabei gehen {n} Ergebnis(se) dieser ROI verloren."
+        if n or nm:
+            msg += (f"\n\nDabei gehen {n} Ergebnis(se) und {nm} Pixelkarte(n) "
+                    "dieser ROI verloren.")
         if QMessageBox.question(self, "ROI löschen", msg,
                                 QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
             return
         roimod.remove(self.session, r["name"])
+        self._elnes = [e for e in self._elnes if e["roi"] != r["name"]]
         self.log(f"ROI „{r['name']}“ gelöscht.")
         self._current = None
         self._refresh_list()
         self._refresh_table()
+        self._sync_map_combo()
+        self._replot()
         self.lbl.setText("-")
 
     def _target_rect(self):
@@ -442,6 +658,14 @@ class RoiTab(QWidget):
         if self.is_busy() or r is None or not self.session.has_hl:
             return
         x0, y0, x1, y1 = r
+        mask = None
+        if self._current is not None:
+            try:
+                m = roimod.mask_for(self.session,
+                                    roimod.get(self.session, self._current))
+                mask = None if isinstance(m, str) else m
+            except ValueError:
+                mask = None
         model_name = self.cfg_model_combo.currentText() or None
         src_pca = (self.session.hl_display_source == "pca"
                    and self.session.has_hl_pca())
@@ -449,9 +673,12 @@ class RoiTab(QWidget):
 
         def fn():
             sig = self.session.hl_for_display()
-            mean_sig = qmod.roi_mean_spectrum(sig, x0, y0, x1, y1)
+            if mask is not None:
+                mean_sig = qmod.masked_mean_spectrum(sig, mask)
+            else:
+                mean_sig = qmod.roi_mean_spectrum(sig, x0, y0, x1, y1)
             model_curve = insp.roi_mean_model(
-                self.session, x0, y0, x1, y1, model_name=model_name)
+                self.session, x0, y0, x1, y1, model_name=model_name, mask=mask)
             return mean_sig, model_curve
 
         def on_done(res):
@@ -571,31 +798,181 @@ class RoiTab(QWidget):
                 collection_angle=cfg.get("collection_angle"),
                 free_edge_onsets=cfg.get("free_edge_onsets"),
                 progress_cb=progress_cb, reference=cfg.get("reference"))
-            self.session.roi_session = roi
-            self.session.roi_location = loc
-            return True
+            return roi, loc
 
-        def on_done(_):
-            for r in roimod.rois(self.session):
-                r.pop("map_model", None)
-            r = roimod.get(self.session, roi_name)
-            r["map_model"] = model_name
+        def on_done(res):
+            roi, loc = res
+            roimod.store_map(self.session, roi_name, model_name, roi, loc)
             self.log(f"ROI-Karte gefittet: ROI „{roi_name}“, Modell "
                      f"'{model_name}'.")
+            self._map_sel = (roi_name, model_name)
             self._refresh_list(select=roi_name)
+            self._refresh_table(select=self._map_sel)
+            self._sync_map_combo()
             self._replot()
             self.right_tabs.setCurrentWidget(self._panel_scroll)
 
         self.run_async(fn, on_done, f"Fitte ROI-Karte „{roi_name}“ ...",
                        with_progress=True)
 
+    def _add_whole(self) -> None:
+        if not self.session.has_hl:
+            QMessageBox.information(self, "Hinweis", "Kein High-Loss geladen.")
+            return
+        r = roimod.add_whole(self.session)
+        self._rect = None
+        self._current = r["name"]
+        self._refresh_list(select=r["name"])
+        self.lbl.setText(self._roi_summary(r))
+        self.log(f"ROI „{r['name']}“ ({roimod.n_pixels(r, self.session)} px).")
+
+    # ------------------------------------------------------------------
+    # Netto-Kante (ELNES)
+    # ------------------------------------------------------------------
+    def _sync_elnes_elements(self) -> None:
+        name = self.cfg_model_combo.currentText()
+        els = []
+        if name and self.get_quant_config:
+            try:
+                els = list((self.get_quant_config(name) or {}).get("elements")
+                           or [])
+            except Exception:  # noqa: BLE001
+                els = []
+        cur = self.elnes_el.currentText()
+        self.elnes_el.blockSignals(True)
+        self.elnes_el.clear()
+        self.elnes_el.addItems(els)
+        if cur in els:
+            self.elnes_el.setCurrentText(cur)
+        self.elnes_el.blockSignals(False)
+
+    def _compute_elnes(self, all_rois: bool) -> None:
+        if self.is_busy() or not self.session.has_hl or not self.get_quant_config:
+            return
+        model_name = self.cfg_model_combo.currentText()
+        cfg = self.get_quant_config(model_name) if model_name else None
+        isolate = self.elnes_el.currentText()
+        if not cfg or not cfg.get("elements"):
+            self.log(f"Modell '{model_name}' hat keine Elemente.")
+            return
+        if not isolate or isolate not in cfg["elements"]:
+            self.log("Bitte unter 4. ein Element für die Netto-Kante wählen.")
+            return
+        if all_rois:
+            targets = roimod.names(self.session)
+        else:
+            one = self._ensure_roi()
+            targets = [one] if one else []
+        if not targets:
+            self.log("Keine ROI vorhanden - erst eine ROI anlegen.")
+            return
+        method = self.elnes_method.currentData() or "model"
+        small = [t for t in targets if roimod.n_pixels(
+            roimod.get(self.session, t), self.session) < roimod.MIN_PIXELS_ELNES]
+
+        def fn():
+            out, errors = [], []
+            for t in targets:
+                try:
+                    out.append(roimod.net_edge(self.session, t, model_name, cfg,
+                                               isolate, method))
+                except Exception as exc:  # noqa: BLE001
+                    errors.append((t, str(exc)))
+            return out, errors
+
+        def on_done(res):
+            out, errors = res
+            for t, msg in errors:
+                self.log(f"Netto-Kante {isolate} für ROI „{t}“ fehlgeschlagen: {msg}")
+            for r in out:
+                self._elnes = [e for e in self._elnes if not (
+                    e["roi"] == r["roi"] and e["model"] == r["model"]
+                    and e["element"] == r["element"] and e["method"] == r["method"])]
+                self._elnes.append(r)
+                snr = (f", S/N ≈ {r['snr']:.0f}" if r.get("snr") is not None
+                       else "")
+                self.log(f"Netto-Kante {isolate} · ROI „{r['roi']}“ "
+                         f"({r['n_pixels']} px{snr}) · Modell '{model_name}'.")
+            warn = ""
+            if small:
+                warn = ("⚠ Sehr kleine ROI (" + ", ".join(
+                    f"„{t}“" for t in small) + f": unter {roimod.MIN_PIXELS_ELNES} "
+                    "Pixel) - die Feinstruktur ist dort kaum vom Rauschen zu "
+                    "trennen. ")
+            self.lbl_elnes.setText(
+                warn + "Jede Kurve ist das Mittel ALLER Pixel ihrer ROI "
+                "(Pixelzahl und S/N in der Legende). S/N aus Zählstatistik im "
+                "Fenster 0–30 eV nach dem Onset; Unterschiede zwischen Kurven "
+                "deutlich unterhalb 1/S/N sind nicht signifikant.")
+            self._plot_elnes()
+
+        self.run_async(fn, on_done, f"Netto-Kante {isolate} "
+                       f"({len(targets)} ROI) ...")
+
+    def _clear_elnes(self) -> None:
+        self._elnes = []
+        self.lbl_elnes.setText("")
+        self._show_mean_preview()
+
+    def _plot_elnes(self) -> None:
+        """Alle berechneten Netto-Kanten des gewaehlten Elements ueberlagern."""
+        from .edge_tools import element_edge_markers
+
+        el = self.elnes_el.currentText()
+        curves = [e for e in self._elnes if e["element"] == el]
+        if not curves:
+            return
+        with_sub = self.chk_elnes_sub.isChecked()
+        series, colors, styles = [], [], []
+        models = {e["model"] for e in curves}
+        for e in curves:
+            tag = "Vorkante" if e["method"] == "preedge" else "Modell"
+            snr = f", S/N {e['snr']:.0f}" if e.get("snr") is not None else ""
+            mtxt = f" · {e['model']}" if len(models) > 1 else ""
+            name = f"{e['roi']} ({e['n_pixels']} px{snr}){mtxt} · {tag}"
+            series.append((e["energy"], e["net"], f"Netto {el} · {name}"))
+            colors.append(e.get("color"))
+            styles.append("-")
+            if with_sub:
+                for key, lbl, ls in (("data", "Daten", "-"),
+                                     ("subtracted", "abgezogen", "--"),
+                                     ("background", "Untergrund", ":")):
+                    if e.get(key) is not None:
+                        series.append((e["energy"], e[key], f"{lbl} · {e['roi']}"))
+                        colors.append(e.get("color"))
+                        styles.append(ls)
+        self.canvas_mean.plot_xy_multi(series, xlabel="Energy loss (eV)",
+                                       ylabel="Intensitaet (a.u.)", markers=False)
+        for line, col, ls in zip(self.canvas_mean.ax.get_lines(), colors, styles):
+            if col:
+                line.set_color(col)
+            line.set_linestyle(ls)
+            if ls != "-" or not line.get_label().startswith("Netto"):
+                line.set_alpha(0.6)
+        spec = self.canvas_mean.current_spec()
+        if spec is not None:
+            spec["linestyles"] = styles
+        self.canvas_mean.ax.legend(fontsize=7)
+        self.canvas_mean.ax.axhline(0, color="0.6", lw=0.6)
+        onset = curves[-1]["onset"]
+        self.canvas_mean.ax.set_xlim(onset - 20, onset + 35)
+        try:
+            els = (self.get_quant_config(curves[-1]["model"]) or {}).get(
+                "elements") or [el]
+        except Exception:  # noqa: BLE001
+            els = [el]
+        self.canvas_mean.set_edge_markers(
+            element_edge_markers(els, all_subshells=True), True)
+        self.canvas_mean.autoscale_y_visible()
+
     # ------------------------------------------------------------------
     # Ergebnistabelle
     # ------------------------------------------------------------------
     def _refresh_table(self, select=None) -> None:
-        elements, rows = roimod.result_rows(self.session)
+        elements, rows = roimod.result_rows(self.session, include_maps=True)
         headers = (["ROI", "Modell"] + [f"{el} (at%)" for el in elements]
-                   + ["Karte-Gegenprobe", "Fingerabdruck", "Zeit"])
+                   + ["Karte-Gegenprobe", "Pixelkarte", "Fingerabdruck", "Zeit",
+                      "Pixel / Auswahl"])
         self._filling = True
         try:
             self.table.clear()
@@ -634,12 +1011,25 @@ class RoiTab(QWidget):
                 if chk and chk.get("flagged"):
                     c.setForeground(QBrush(QColor("#9a6700")))
                 self.table.setItem(i, 2 + len(elements), c)
-                fp = res.get("fingerprint") or "–"
-                if res.get("template"):
-                    fp += f" ({res['template']})"
-                self.table.setItem(i, 3 + len(elements), QTableWidgetItem(fp))
-                self.table.setItem(i, 4 + len(elements), QTableWidgetItem(
-                    (res.get("time") or "").replace("T", " ")))
+                mp = row.get("map")
+                pk = QTableWidgetItem("✓ anzeigen" if mp else "–")
+                if mp:
+                    pk.setToolTip("Zeile wählen → Pixelkarte im Reiter "
+                                  "„ROI-Karte“ (" + (mp.get("time") or "")
+                                  .replace("T", " ") + ")")
+                self.table.setItem(i, 3 + len(elements), pk)
+                src = res if res else (mp or {})
+                fp = src.get("fingerprint") or "–"
+                if src.get("template"):
+                    fp += f" ({src['template']})"
+                self.table.setItem(i, 4 + len(elements), QTableWidgetItem(fp))
+                self.table.setItem(i, 5 + len(elements), QTableWidgetItem(
+                    (src.get("time") or "").replace("T", " ")))
+                npx = res.get("n_pixels")
+                seltxt = res.get("selection") or ""
+                self.table.setItem(i, 6 + len(elements), QTableWidgetItem(
+                    (f"{npx} px" if npx is not None else "–")
+                    + (f" ({seltxt})" if seltxt else "")))
                 if select and (row["roi"], row["model"]) == tuple(select):
                     self.table.selectRow(i)
             # Einmalig anpassen (ResizeToContents als Modus wuerde die Tabelle
@@ -648,9 +1038,10 @@ class RoiTab(QWidget):
         finally:
             self._filling = False
         self.lbl_table.setText(
-            f"{len(rows)} Ergebnis(se). Werte: Fit des Mittelspektrums "
+            f"{len(rows)} Zeile(n). Werte: Fit des Mittelspektrums "
             "(Rohdaten-Summe), at% ± σ. Gegenprobe: Karte des Modells im selben "
-            "ROI." if rows else
+            "ROI. Pixelkarte: pixelweiser ROI-Fit (Zeile wählen → anzeigen)."
+            if rows else
             "Noch keine Ergebnisse. ROI wählen → Modell → „Mittelspektrum fitten\".")
 
     def _on_table_selected(self) -> None:
@@ -671,6 +1062,7 @@ class RoiTab(QWidget):
             self._refresh_list(select=roi_name)
         self.lbl.setText(self._roi_summary(roimod.get(self.session, roi_name)))
         self._show_mean_preview()
+        self._show_map(roi_name, model_name)
 
     def _export_csv(self) -> None:
         if not roimod.result_rows(self.session)[1]:
@@ -691,12 +1083,16 @@ class RoiTab(QWidget):
     # ROI-Karte (Anzeige)
     # ------------------------------------------------------------------
     def _roi_maps(self):
-        roi = getattr(self.session, "roi_session", None)
+        roi, _ = self._sel_map()
         if roi is None or roi.model is None:
             return None, "at%"
         model_name = self._map_model_name()
-        cfg = self.get_quant_config(model_name) if self.get_quant_config else {}
-        cfg = cfg or {}
+        cfg = {}
+        if self.get_quant_config and model_name in self.session.model_names():
+            try:
+                cfg = self.get_quant_config(model_name) or {}
+            except Exception:  # noqa: BLE001
+                cfg = {}
         exclude, k = cfg.get("exclude"), cfg.get("k_factors")
         as_at = self.rb_at.isChecked()
         unc = self.rb_unc.isChecked()
@@ -708,11 +1104,56 @@ class RoiTab(QWidget):
         return maps, kind
 
     def _map_model_name(self) -> Optional[str]:
-        """Modell, mit dem die ROI-Karte gefittet wurde (sonst Combo)."""
-        for r in roimod.rois(self.session):
-            if r.get("map_model") in self.session.model_names():
-                return r["map_model"]
-        return self.cfg_model_combo.currentText() or None
+        """Modell, mit dem die angezeigte ROI-Karte gefittet wurde."""
+        return self._map_sel[1] if self._map_sel else None
+
+    def _sync_map_combo(self) -> None:
+        """Kartenauswahl an die gespeicherten Pixelkarten angleichen."""
+        entries = roimod.map_entries(self.session)
+        keys = [(e["roi"], e["model"]) for e in entries]
+        if self._map_sel not in keys:
+            self._map_sel = keys[-1] if keys else None
+        self.map_combo.blockSignals(True)
+        self.map_combo.clear()
+        for e, key in zip(entries, keys):
+            self.map_combo.addItem(_swatch(e.get("color") or "#888888"),
+                                   f"{e['roi']} · {e['model']}", key)
+        if self._map_sel:
+            self.map_combo.setCurrentIndex(keys.index(self._map_sel))
+        self.map_combo.blockSignals(False)
+        self.btn_map_del.setEnabled(bool(keys))
+
+    def _on_map_combo(self, idx: int) -> None:
+        key = self.map_combo.itemData(idx)
+        if key and tuple(key) != self._map_sel:
+            self._map_sel = tuple(key)
+            self._replot()
+
+    def _show_map(self, roi_name: str, model_name: str) -> None:
+        """Pixelkarte des Paares anzeigen (falls vorhanden)."""
+        if roimod.get_map(self.session, roi_name, model_name)[0] is None:
+            return
+        if self._map_sel != (roi_name, model_name):
+            self._map_sel = (roi_name, model_name)
+            self._sync_map_combo()
+            self._replot()
+
+    def _delete_map(self) -> None:
+        if not self._map_sel:
+            return
+        roi_name, model_name = self._map_sel
+        if QMessageBox.question(
+                self, "Pixelkarte löschen",
+                f"Pixelkarte „{roi_name} · {model_name}“ verwerfen?",
+                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            return
+        roimod.remove_map(self.session, roi_name, model_name)
+        self.log(f"Pixelkarte „{roi_name} · {model_name}“ gelöscht.")
+        self._map_sel = None
+        self._sync_map_combo()
+        self._refresh_list()
+        self._refresh_table()
+        self._replot()
 
     def _replot(self, *_) -> None:
         maps, kind = self._roi_maps()
@@ -736,12 +1177,21 @@ class RoiTab(QWidget):
         else:
             self.cfg_model_combo.setCurrentText(self.session.active_model_name())
         self.cfg_model_combo.blockSignals(False)
+        self._sync_elnes_elements()
 
     def reset(self) -> None:
         self._rect = None
         self._current = None
+        self._elnes = []
+        self.lbl_elnes.setText("")
+        self._map_sel = None
+        self.session.roi_maps = {}
         self.session.roi_session = None
         self.session.roi_location = None
+        self.map_combo.blockSignals(True)
+        self.map_combo.clear()
+        self.map_combo.blockSignals(False)
+        self.btn_map_del.setEnabled(False)
         self.canvas_nav.set_boxes([])
         self.canvas_nav.clear()
         self.canvas_mean.clear()
@@ -760,6 +1210,6 @@ class RoiTab(QWidget):
         self._refresh_model_combo()
         self._refresh_list()
         self._refresh_table()
-        if getattr(self.session, "roi_session", None) is not None:
-            self.session.roi_location = tuple(self.session.roi_location or ())
-            self._replot()   # gespeicherte ROI-Karte wieder anzeigen
+        self._map_sel = None
+        self._sync_map_combo()
+        self._replot()   # gespeicherte ROI-Karte wieder anzeigen

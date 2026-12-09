@@ -101,14 +101,16 @@ class ReferenceTab(QWidget):
             "Quelle der eingeblendeten Karte:\n"
             "  Quant-Karte - die volle Quantifizierungs-Karte, in die "
             "'Spectrum Image'-SI-Box gelegt.\n"
-            "  ROI-Karte  - die im Reiter 'ROI-Karten' gefittete Teil-Karte, "
-            "an ihrer ECHTEN Position innerhalb der SI-Box (z. B. um eine Pore).")
+            "  ROI-Karte  - eine im Reiter 'ROI' gefittete Pixelkarte (ROI · "
+            "Modell), an ihrer ECHTEN Position innerhalb der SI-Box "
+            "(z. B. um eine Pore).")
         self.ov_source.currentTextChanged.connect(self._on_source_changed)
         row2.addWidget(self.ov_source)
         row2.addWidget(QLabel("Modell:"))
         self.ov_model_combo = QComboBox()
         self.ov_model_combo.setToolTip(
-            "Welches Modell liefert die Karten? Beispiel: 'Mo+S' oder 'Mo+N'.")
+            "Quant-Karte: welches Modell liefert die Karten (z. B. 'Mo+S').\n"
+            "ROI-Karte: welche Pixelkarte (ROI · Modell).")
         self.ov_model_combo.currentTextChanged.connect(self._show)
         row2.addWidget(self.ov_model_combo)
         self.map_combo = QComboBox()
@@ -221,22 +223,14 @@ class ReferenceTab(QWidget):
         """Karten-Dict der aktuellen Overlay-Quelle (Quant-Karte oder ROI-Karte)."""
         model_name = self.ov_model_combo.currentText() if hasattr(self, "ov_model_combo") else None
         if self.ov_source.currentText() == "ROI-Karte":
-            roi = getattr(self.session, "roi_session", None)
+            roi, _loc, model = self._roi_map()
             if roi is None or roi.model is None:
                 return {}
-            # ROI-Karten: wenn multi-modell, das gewählte ROI-Modell nutzen
-            if model_name and hasattr(roi, "_models") and model_name in roi.model_names():
-                mi = roi.get_model_instance(model_name)
-                if mi.maps:
-                    return dict(mi.maps)
-                p = mi.quant_params or {}
-                exclude = mi.fit_only_elements or p.get("fit_only_elements") or None
-                cal = p.get("calibration") or {}
-                k = cal.get("k_factors") if cal.get("enabled") else None
-                return dict(qmod.compute_maps(roi, as_atomic_percent=True,
-                                              exclude=exclude, k_factors=k) or {})
-            # Fallback: altes Verhalten (ein Modell)
-            p = self.session.quant_params or {}
+            # Normierung (nur at%-Elemente, Kalibrierung) aus dem Modell der
+            # Hauptsession, mit dem die Pixelkarte gefittet wurde.
+            p = {}
+            if model in self.session.model_names():
+                p = self.session.get_model_instance(model).quant_params or {}
             exclude = p.get("fit_only_elements") or None
             cal = p.get("calibration") or {}
             k = cal.get("k_factors") if cal.get("enabled") else None
@@ -270,15 +264,21 @@ class ReferenceTab(QWidget):
         return (self._roi_spec() if self.ov_source.currentText() == "ROI-Karte"
                 else self._quant_spec())
 
+    def _roi_map(self):
+        """``(kartensession, loc, modell)`` der gewaehlten ROI-Pixelkarte."""
+        from ..core import rois as roimod
+        key = self.ov_model_combo.currentData()
+        if not key:
+            return None, None, None
+        sess, loc = roimod.get_map(self.session, *key)
+        return sess, loc, (key[1] if sess is not None else None)
+
     def _used_model(self):
         """Name des Modells, aus dem ``_source_maps`` tatsaechlich liest."""
         name = self.ov_model_combo.currentText()
         if self.ov_source.currentText() == "ROI-Karte":
-            sess = getattr(self.session, "roi_session", None)
-            if sess is None:
-                return None
-        else:
-            sess = self.session
+            return self._roi_map()[2]
+        sess = self.session
         try:
             if name and name in sess.model_names():
                 return name
@@ -305,7 +305,7 @@ class ReferenceTab(QWidget):
             return maps, False
         loc = None
         if self.ov_source.currentText() == "ROI-Karte":
-            loc = getattr(self.session, "roi_location", None)
+            loc = self._roi_map()[1]
             if not loc or len(loc) != 4:
                 return maps, False
         thick = qmod.thickness_reference(self.session, loc=loc)
@@ -378,10 +378,15 @@ class ReferenceTab(QWidget):
         # Ausgeschlossene Pixel (z. B. Pt-Schicht) im Overlay transparent und
         # nicht in den Farbskalen-Grenzen (wie im Karten-Reiter).
         from ..core import exclusion as excl
-        loc = (getattr(self.session, "roi_location", None)
-               if self.ov_source.currentText() == "ROI-Karte" else None)
-        keep = excl.keep_mask(self.session,
-                              np.asarray(maps[name].data).shape, loc=loc)
+        shape = np.asarray(maps[name].data).shape
+        if self.ov_source.currentText() == "ROI-Karte":
+            from ..core import rois as roimod
+            key = self.ov_model_combo.currentData()
+            loc = self._roi_map()[1]
+            keep = (roimod.map_keep_mask(self.session, key[0], shape, loc)
+                    if key and loc else None)
+        else:
+            keep = excl.keep_mask(self.session, shape)
         if keep is not None:
             masked = {}
             for el, m in maps.items():
@@ -396,7 +401,7 @@ class ReferenceTab(QWidget):
         data = np.asarray(maps[name].data, dtype=float)
         if self.ov_source.currentText() == "ROI-Karte":
             # ROI liegt an einer Sub-Position innerhalb der SI-Box.
-            loc = getattr(self.session, "roi_location", None)
+            loc = self._roi_map()[1]
             if loc is None or not self.session.has_hl:
                 return None
             full_nav = self.session.signal_hl.axes_manager.navigation_shape
@@ -434,18 +439,23 @@ class ReferenceTab(QWidget):
 
     # ------------------------------------------------------------------
     def _refresh_model_combo(self) -> None:
-        """Overlay-Modell-Combo mit aktuellen Session-Modellen befuellen."""
+        """Overlay-Auswahl fuellen: Modelle (Quant-Karte) bzw. ROI · Modell."""
         if not hasattr(self, "ov_model_combo"):
-            return
-        names = self.session.model_names()
-        if not names:
             return
         cur = self.ov_model_combo.currentText()
         self.ov_model_combo.blockSignals(True)
         self.ov_model_combo.clear()
-        self.ov_model_combo.addItems(names)
-        if cur in names:
-            self.ov_model_combo.setCurrentText(cur)
+        if self.ov_source.currentText() == "ROI-Karte":
+            from ..core import rois as roimod
+            for e in roimod.map_entries(self.session):
+                self.ov_model_combo.addItem(f"{e['roi']} · {e['model']}",
+                                            (e["roi"], e["model"]))
+        else:
+            for n in self.session.model_names():
+                self.ov_model_combo.addItem(n, None)
+        idx = self.ov_model_combo.findText(cur)
+        if idx >= 0:
+            self.ov_model_combo.setCurrentIndex(idx)
         self.ov_model_combo.blockSignals(False)
 
     def reset(self) -> None:

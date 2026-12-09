@@ -314,16 +314,23 @@ class TestGuiBuild(unittest.TestCase):
         # Callback zur Element-Uebernahme ist vom Hauptfenster verdrahtet
         self.assertEqual(tab.add_element_cb, self.win.quant_tab._add_element)
 
-    def test_elnes_combo_populated(self):
-        tab = self.win.inspect_tab
-        self.win.quant_tab.elements_edit.setText("N, Mo, S")
-        self.win.quant_tab.fit_only_edit.setText("")
-        tab._sync_elnes_combo()
-        items = [tab.elnes_combo.itemText(i)
-                 for i in range(tab.elnes_combo.count())]
-        self.assertIn("N", items)
-        self.assertIn("Mo", items)
-        self.win.quant_tab.elements_edit.setText("N, Mo, S")
+    def test_roi_tab_elnes_elements_from_model(self):
+        # ELNES lebt im ROI-Reiter: Elementliste = Elemente des gewaehlten Modells.
+        tab = self.win.roi_tab
+        orig = tab.get_quant_config
+        tab.cfg_model_combo.blockSignals(True)
+        tab.cfg_model_combo.addItem("Mo+N")
+        tab.cfg_model_combo.setCurrentText("Mo+N")
+        tab.cfg_model_combo.blockSignals(False)
+        tab.get_quant_config = lambda name: {"elements": ["Mo", "N"]}
+        try:
+            tab._sync_elnes_elements()
+            items = [tab.elnes_el.itemText(i) for i in range(tab.elnes_el.count())]
+            self.assertEqual(items, ["Mo", "N"])
+        finally:
+            tab.get_quant_config = orig
+            tab.cfg_model_combo.clear()
+            tab.elnes_el.clear()
 
     def test_roi_tab_rect_enables_fit(self):
         tab = self.win.roi_tab
@@ -397,43 +404,52 @@ class TestGuiBuild(unittest.TestCase):
         dlg.close()
         self.assertFalse(self.win.inspect_tab.chk_bg.isChecked())  # Standard aus
 
-    def test_elnes_compare_keeps_reference_on_pixel_click(self):
-        # Im ELNES-Vergleichsmodus (Haken + Referenz) darf ein Pixel-Klick die
-        # Referenzkurve NICHT durch das Live-Spektrum ersetzen; nur der Pixel
-        # wird gemerkt. Ohne Haken/Referenz repaintet der Klick wie gewohnt.
+    def test_inspector_roi_view_is_display_only(self):
+        # Inspektor: kein eigenes ROI-Rechteck, kein ROI-Fit, kein ELNES mehr;
+        # benannte ROIs nur als Kaesten + Ansicht „ROI: <name>“ (Mittel).
         tab = self.win.inspect_tab
+        self.assertIsNone(tab.canvas_nav._rect_selector)
+        for gone in ("chk_roi", "btn_roi_fit", "elnes_combo", "btn_elnes",
+                     "chk_elnes_cmp", "get_quant_config"):
+            self.assertFalse(hasattr(tab, gone), gone)
+        sess = tab.session
+        saved = list(sess.rois)
+        sess.rois = [
+            {"name": "Korn", "x0": 1, "y0": 1, "x1": 3, "y1": 2,
+             "color": "#1f77b4", "results": {}},
+            {"name": "Gesamte Karte", "x0": 0, "y0": 0, "x1": 5, "y1": 4,
+             "color": "#888888", "whole": True, "results": {}},
+        ]
         calls = []
-        orig = tab._update_curves
-        tab._update_curves = lambda: calls.append(1)
+        orig_pix, orig_roi = tab._update_curves, tab._show_roi_mean_preview
+        tab._update_curves = lambda: calls.append("pixel")
+        tab._show_roi_mean_preview = lambda: calls.append("roi")
         try:
-            # Vergleichsmodus aktiv + Referenz vorhanden -> kein Neuzeichnen
-            tab.chk_elnes_cmp.setChecked(True)
-            tab._elnes_prev = ("dummy", "Netto N · Px(0,0)")
-            tab._on_pixel(2, 3)
-            self.assertEqual(calls, [])
-            self.assertEqual((tab._cur_col, tab._cur_row), (2, 3))
-            # Referenz zuruecksetzen -> Klick zeichnet wieder das Spektrum
-            tab._elnes_prev = None
-            tab._on_pixel(1, 1)
-            self.assertEqual(calls, [1])
+            tab._sync_view_combo()
+            items = [tab.view_combo.itemText(i)
+                     for i in range(tab.view_combo.count())]
+            self.assertEqual(items, ["Einzelpixel", "ROI: Korn",
+                                     "ROI: Gesamte Karte"])
+            # Kaesten: nur echte Rechtecke (nicht „Gesamte Karte“)
+            self.assertEqual([b["label"] for b in tab.canvas_nav._boxes],
+                             ["Korn"])
+            tab.view_combo.setCurrentIndex(1)
+            self.assertEqual(calls[-1], "roi")
+            self.assertTrue(tab.canvas_nav._boxes[0]["selected"])
+            self.assertIn("6 px", tab.lbl_roi.text())
+            # Pixel-Klick -> zurueck auf Einzelpixel
+            tab._on_pixel(2, 2)
+            self.assertEqual(tab.view_combo.currentIndex(), 0)
+            self.assertEqual(calls[-1], "pixel")
+            # geloeschte ROI faellt beim Abgleich auf Einzelpixel zurueck
+            tab.view_combo.setCurrentIndex(1)
+            sess.rois = sess.rois[1:]
+            tab._sync_view_combo()
+            self.assertEqual(tab.view_combo.currentIndex(), 0)
         finally:
-            tab._update_curves = orig
-            tab.chk_elnes_cmp.setChecked(False)
-            tab._elnes_prev = None
-
-    def test_roi_selection_and_wiring(self):
-        tab = self.win.inspect_tab
-        self.assertIsNotNone(tab.canvas_nav._rect_selector)
-        tab.chk_roi.setChecked(True)
-        self.assertTrue(tab.canvas_nav._rect_selector.active)
-        tab.chk_roi.setChecked(False)
-        self.assertFalse(tab.canvas_nav._rect_selector.active)
-        # ROI-Auswahl aktiviert den Fit-Button + merkt sich den Bereich
-        tab._on_roi_select(1, 1, 4, 3)
-        self.assertTrue(tab.btn_roi_fit.isEnabled())
-        self.assertEqual(tab._roi, (1, 1, 4, 3))
-        # Fit-Einstellungen kommen aus dem Quant-Reiter
-        self.assertEqual(tab.get_quant_config, self.win.quant_tab.quant_config)
+            tab._update_curves, tab._show_roi_mean_preview = orig_pix, orig_roi
+            sess.rois = saved
+            tab._sync_view_combo()
 
     def test_element_selection_renormalizes(self):
         tab = self.win.quant_tab

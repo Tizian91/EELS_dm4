@@ -30,7 +30,8 @@ RESIDUAL_COLOR = "tab:green"
 def _iter_models(session: Any) -> Iterable[Any]:
     """Alle Live-Modelle der Session (alle Multi-Modelle + ROI-Session)."""
     seen = set()
-    sessions = [session, getattr(session, "roi_session", None)]
+    sessions = ([session, getattr(session, "roi_session", None)]
+                + list((getattr(session, "roi_maps", None) or {}).values()))
     for s in sessions:
         if s is None:
             continue

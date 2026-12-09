@@ -162,7 +162,7 @@ def background_curve_at(session: EELSSession, col: int, row: int,
 
 
 def roi_mean_model(session: EELSSession, x0, y0, x1, y1,
-                   model_name: Optional[str] = None) -> Optional[Any]:
+                   model_name: Optional[str] = None, mask=None) -> Optional[Any]:
     """Mittlere Modellkurve ueber ein ROI aus dem BEREITS gefitteten Modell.
 
     Wertet das gespeicherte Modell an JEDEM ROI-Pixel aus (``_model2plot`` mit
@@ -176,11 +176,12 @@ def roi_mean_model(session: EELSSession, x0, y0, x1, y1,
     """
     return _roi_mean_curve(session, x0, y0, x1, y1, model_name,
                            lambda m: m._model2plot(m.axes_manager),
-                           "Modell (ROI-Mittel)")
+                           "Modell (ROI-Mittel)", mask=mask)
 
 
 def roi_mean_background(session: EELSSession, x0, y0, x1, y1,
-                        model_name: Optional[str] = None) -> Optional[Any]:
+                        model_name: Optional[str] = None,
+                        mask=None) -> Optional[Any]:
     """Mittlerer Untergrund ueber ein ROI aus dem BEREITS gefitteten Modell.
 
     Pixelweise wie :func:`background_curve_at` ausgewertet und gemittelt
@@ -195,13 +196,16 @@ def roi_mean_background(session: EELSSession, x0, y0, x1, y1,
             raise ValueError("kein Untergrund")
         return vals
     return _roi_mean_curve(session, x0, y0, x1, y1, model_name, _bg,
-                           "Untergrund (ROI-Mittel)")
+                           "Untergrund (ROI-Mittel)", mask=mask)
 
 
 def _roi_mean_curve(session: EELSSession, x0, y0, x1, y1,
-                    model_name: Optional[str], evaluate, title: str) -> Optional[Any]:
+                    model_name: Optional[str], evaluate, title: str,
+                    mask=None) -> Optional[Any]:
     """Mittelt ``evaluate(model)`` (Kurve am aktuellen Pixel) ueber die
-    gefitteten Pixel eines ROI; NaN-Kanaele werden je Kanal ausgelassen."""
+    gefitteten Pixel eines ROI; NaN-Kanaele werden je Kanal ausgelassen.
+    ``mask``: optionale Bool-Maske (Zeilen, Spalten) im vollen Gitter -
+    nur Pixel mit True (Ausschluss/t/λ-Fenster der ROI)."""
     model = _resolve_model(session, model_name)
     if model is None or not session.has_hl:
         return None
@@ -216,6 +220,8 @@ def _roi_mean_curve(session: EELSSession, x0, y0, x1, y1,
         c, d = max(0, c), min(ny - 1, d)
         pixels = [(col, row) for row in range(c, d + 1)
                   for col in range(a, b + 1)]
+        if mask is not None and np.shape(mask) == (ny, nx):
+            pixels = [(col, row) for col, row in pixels if mask[row, col]]
     elif nav_dim == 1:
         n = int(am.navigation_shape[0])
         a, b = sorted((int(round(x0)), int(round(x1))))

@@ -1118,8 +1118,13 @@ def fit_roi(session: EELSSession, x0, y0, x1, y1, elements: List[str],
             collection_angle: Optional[float] = None,
             free_edge_onsets: Optional[float] = None,
             reference: Any = None,
-            with_background: bool = False):
+            with_background: bool = False,
+            mask: Any = "roi"):
     """Fittet das ueber ein ROI gemittelte HL-Spektrum und liefert die at%.
+
+    ``mask``: ``"roi"`` (Standard) = Rechteck x0..y1; sonst Bool-Maske ueber
+    das ganze SI (``None`` = alle Pixel), z. B. fuer die ROI „Gesamte Karte“
+    mit Pixel-Ausschluss.
 
     Baut ein EIGENES Modell auf dem gemittelten Spektrum (nicht das Karten-
     Modell). Rueckgabe: ``(composition_at%, composition_sigma, hl_mean,
@@ -1134,7 +1139,7 @@ def fit_roi(session: EELSSession, x0, y0, x1, y1, elements: List[str],
         fine_structure=fine_structure, use_low_loss=use_low_loss, method=method,
         beam_energy=beam_energy, convergence_angle=convergence_angle,
         collection_angle=collection_angle, free_edge_onsets=free_edge_onsets,
-        reference=reference)
+        reference=reference, mask=mask)
     comp, comp_std = model_composition(model, exclude=exclude, k_factors=k_factors)
     model_sig = _model_as_signal(model)
     model_sig.metadata.General.title = "Modell (ROI)"
@@ -1166,9 +1171,13 @@ def fit_roi(session: EELSSession, x0, y0, x1, y1, elements: List[str],
 def roi_map_composition(session: EELSSession, model_name: str,
                         x0, y0, x1, y1,
                         exclude: Optional[List[str]] = None,
-                        k_factors: Optional[Dict[str, float]] = None
+                        k_factors: Optional[Dict[str, float]] = None,
+                        mask: Optional[np.ndarray] = None
                         ) -> Optional[Dict[str, Any]]:
     """Zusammensetzung, die die KARTE eines Modells fuer ein ROI liefert.
+
+    ``mask``: optionale Bool-Maske im vollen Kartengitter (True = mitteln),
+    z. B. Rechteck ∧ Ausschluss ∧ t/λ-Fenster; ersetzt dann das Rechteck.
 
     Gegenprobe zum ROI-Fit (Fit des aufsummierten Roh-Spektrums): Die
     Kanten-Intensitaeten der Karte werden im ROI gemittelt und erst DANN zu at%
@@ -1196,7 +1205,10 @@ def roi_map_composition(session: EELSSession, model_name: str,
         data = np.asarray(im.data, dtype=float)
         if data.ndim != 2:
             return None
-        roi = data[c:d, a:b]
+        if mask is not None and np.shape(mask) == data.shape:
+            roi = data[np.asarray(mask, dtype=bool)]
+        else:
+            roi = data[c:d, a:b]
         if roi.size == 0:
             return None
         n_pix = int(np.isfinite(roi).sum())

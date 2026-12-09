@@ -245,9 +245,12 @@ class EELSSession:
         # des Messorts - nicht zur Auswertung. Name -> Signal2D.
         self.reference_images: Dict[str, Any] = {}
 
-        # ROI-Teilkarte (eigener Fit auf einem Ausschnitt, z. B. mit Feinstruktur).
-        # roi_session ist eine eigene EELSSession (persistiert als Unterordner
-        # roi/); roi_location = (a,c,b,d) im vollen SI. Nur EIN ROI je Session.
+        # ROI-Pixelkarten (eigener Fit auf einem Ausschnitt, z. B. mit
+        # Feinstruktur) je ROI x Modell: id -> EELSSession, persistiert als
+        # roi_maps/<id>/. Zuordnung + Lage stehen in rois[i]["maps"][modell].
+        self.roi_maps: Dict[str, Any] = {}
+        # Nur fuer alte Sessions (eine ROI-Karte, Unterordner roi/): beim Laden
+        # gelesen und von rois.migrate_legacy in roi_maps uebernommen.
         self.roi_session: Any = None
         self.roi_location: Any = None
         # Benannte ROIs (Rechtecke) mit Ergebnissen je Modell - s. core/rois.py.
@@ -592,16 +595,31 @@ class EELSSession:
                 img.save(os.path.join(ref_dir, fname), overwrite=True)
                 ref_files[name] = fname
 
-        # ROI-Teilkarte als Unterordner roi/
-        roi_dir = os.path.join(path, "roi")
-        if self.roi_session is not None:
+        # ROI-Pixelkarten je ROI x Modell als Unterordner roi_maps/<id>/
+        import shutil
+        maps_dir = os.path.join(path, "roi_maps")
+        live = dict(getattr(self, "roi_maps", None) or {})
+        for mid, msess in live.items():
             try:
-                self.roi_session.save(roi_dir)
+                msess.save(os.path.join(maps_dir, mid))
             except Exception:  # noqa: BLE001
                 pass
-        elif os.path.isdir(roi_dir):
-            import shutil
-            shutil.rmtree(roi_dir, ignore_errors=True)
+        if os.path.isdir(maps_dir):
+            for d in os.listdir(maps_dir):
+                if d not in live:
+                    shutil.rmtree(os.path.join(maps_dir, d), ignore_errors=True)
+            if not live:
+                shutil.rmtree(maps_dir, ignore_errors=True)
+        # Altes Format (eine ROI-Karte in roi/): nach erfolgreicher Migration
+        # (roi_session = None) entfernen, sonst unveraendert weiter speichern.
+        legacy_dir = os.path.join(path, "roi")
+        if getattr(self, "roi_session", None) is not None:
+            try:
+                self.roi_session.save(legacy_dir)
+            except Exception:  # noqa: BLE001
+                pass
+        elif os.path.isdir(legacy_dir):
+            shutil.rmtree(legacy_dir, ignore_errors=True)
 
         meta = {k: getattr(self, k) for k in self._META_FIELDS}
         meta["active_model"] = self._active_model
@@ -753,7 +771,18 @@ class EELSSession:
             if os.path.exists(fpath):
                 sess.reference_images[name] = hs.load(fpath)
 
-        # ROI-Teilkarte aus dem Unterordner roi/
+        # ROI-Pixelkarten je ROI x Modell (roi_maps/<id>/)
+        sess.roi_maps = {}
+        maps_dir = os.path.join(path, "roi_maps")
+        if os.path.isdir(maps_dir):
+            for mid in sorted(os.listdir(maps_dir)):
+                if os.path.exists(os.path.join(maps_dir, mid, "session.json")):
+                    try:
+                        sess.roi_maps[mid] = EELSSession.load(
+                            os.path.join(maps_dir, mid))
+                    except Exception:  # noqa: BLE001
+                        pass
+        # Altes Format: einzelne ROI-Teilkarte im Unterordner roi/
         roi_dir = os.path.join(path, "roi")
         if os.path.exists(os.path.join(roi_dir, "session.json")):
             try:

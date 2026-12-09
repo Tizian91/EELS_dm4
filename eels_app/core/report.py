@@ -347,7 +347,7 @@ def build_report(session) -> Dict[str, Any]:
         if mi.model is None and not mi.maps and not mi.quant_params:
             continue
         models.append(model_section(session, name))
-    roi = getattr(session, "roi_session", None)
+    from . import rois as _rois
     return {
         "generated": _dt.datetime.now().isoformat(timespec="seconds"),
         "session": getattr(session, "name", ""),
@@ -356,9 +356,11 @@ def build_report(session) -> Dict[str, Any]:
         "preprocessing": preprocessing_section(session),
         "models": models,
         "roi_fits": [r for r in getattr(session, "processing", None) or []
-                     if r.get("step") in ("roi_fit", "roi_map_fit", "elnes")],
-        "roi_map_session": (getattr(session, "roi_location", None)
-                            if roi is not None else None),
+                     if r.get("step") in ("roi_fit", "roi_map_fit", "elnes",
+                                          "roi_map", "roi_elnes")],
+        "roi_maps": [{k: e.get(k) for k in ("roi", "model", "loc", "fingerprint",
+                                            "template", "time")}
+                     for e in _rois.map_entries(session)],
         "rois": [dict(r) for r in getattr(session, "rois", None) or []],
         "notes": getattr(session, "notes", "") or "",
         "processing_log": list(getattr(session, "processing", None) or []),
@@ -515,14 +517,29 @@ def report_markdown(rep: Dict[str, Any]) -> str:
             f"{e} (at%)" for e in els) + " | Fingerabdruck |")
         L.append("|" + "---|" * (len(els) + 4))
         for r in named:
-            reg = (f"x {r.get('x0')}-{r.get('x1')}, "
-                   f"y {r.get('y0')}-{r.get('y1')}")
+            reg0 = (f"x {r.get('x0')}-{r.get('x1')}, "
+                    f"y {r.get('y0')}-{r.get('y1')}")
             for mname, res in r["results"].items():
+                reg = reg0 + (f"; {res['selection']}" if res.get("selection")
+                              else "")
                 cells = [_pm(res["at"][e], res.get("sigma", {}).get(e, 0.0))
                          if e in res.get("at", {}) else "–" for e in els]
                 L.append(f"| {r['name']} | {reg} | {mname} | "
                          + " | ".join(cells)
                          + f" | {res.get('fingerprint') or '–'} |")
+        L.append("")
+
+    pmaps = rep.get("roi_maps") or []
+    if pmaps:
+        L += ["## ROI-Pixelkarten (pixelweiser Fit des Ausschnitts)", "",
+              "| ROI | Modell | Lage (a, c, b, d) | Fingerabdruck | Zeit |",
+              "|---|---|---|---|---|"]
+        for e in pmaps:
+            fp = e.get("fingerprint") or "–"
+            if e.get("template"):
+                fp += f" ({e['template']})"
+            L.append(f"| {e.get('roi')} | {e.get('model')} | {e.get('loc')} | "
+                     f"{fp} | {(e.get('time') or '').replace('T', ' ')} |")
         L.append("")
 
     roi = rep.get("roi_fits") or []

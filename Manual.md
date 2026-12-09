@@ -539,6 +539,43 @@ das im Roh-Rauschen unterging.
    dünnere Bereiche). **Stärkeres r bei PCA** → PCA-Artefakt (Komponenten-
    „Bleeding"; Gegenmittel: **n größer** im Scree-Plot).
 
+### Gegenprobe: Fensterkarte (ohne Modell)
+
+**„Fensterkarte …"** (bei den Export-Knöpfen der Karten) erzeugt die klassische
+**Zwei-Fenster-Karte**. Sie braucht keinen Modell-Fit und keine
+Wirkungsquerschnitte. Je Pixel passiert Folgendes:
+1. Im **Vorkanten-Fenster** wird ein Power-Law `A·E^-r` gefittet.
+2. Das Power-Law wird unter das **Integrations-Fenster** extrapoliert und
+   abgezogen.
+3. Die verbleibende **Netto-Fläche** ist der Kartenwert.
+
+Bedienung:
+- **Element** wählen. **„Fenster vorschlagen"** setzt die Vorkante auf
+  Onset −40 … −5 eV und die Integration auf Onset … +30 eV. Beide Fenster
+  lassen sich frei ändern.
+- **Daten:** **Roh** oder **PCA**.
+- **„Berechnen"** zeigt links das **Mittelspektrum** mit beiden Fenstern, dem
+  extrapolierten Power-Law und den Kanten-Markern. Rechts erscheinen drei
+  Karten:
+  - **Netto-Fläche**
+  - **S/N**: Netto / √(Daten + Untergrund), unter Annahme von Zählstatistik
+  - **Untergrund-Fläche**: Hat sie dieselbe Struktur wie die Netto-Karte, ist
+    das ein Hinweis auf Dicken- oder Untergrundeffekte statt Chemie.
+- Farbskala, Maske, Ausschluss, CSV- und Bild-Export funktionieren wie bei den
+  Modell-Karten. Die Berechnung wird im Protokoll vermerkt.
+
+> ⚠️ **Nur für frei stehende Kanten sauber.** Liegen Kanten **anderer Elemente**
+> in den Fenstern, zeigt der Dialog eine Warnung:
+> - **Im Integrations-Fenster** landet deren Signal in der Karte.
+> - **Im Vorkanten-Fenster** ist der Untergrund-Fit verfälscht.
+>
+> Bei **N in MoS₂** ist das der Normalfall: Mo-M₃ (392 eV) und Mo-M₂ (410 eV)
+> liegen um die N-K-Kante (401 eV). Mit 360–388 / 390–430 eV zeigt die
+> „N-Karte" deshalb zu einem großen Teil **Mo**. Für die N-Verteilung sind die
+> **Modell-Karten** maßgeblich, die die Mo-M₂,₃-Kanten mitfitten. Die
+> Fensterkarte dient als schnelle, modellfreie Gegenprobe. Bei frei stehenden
+> Kanten wie S-L₂,₃ (bis Mo-M₄,₅) oder C-K ist sie dagegen gut brauchbar.
+
 ### Pixel ausschließen (z. B. Pt-Schutzschicht)
 
 **Wozu?** Ragt ein Bereich ins Spektrumbild, der nicht zur Probe gehört — typisch
@@ -739,8 +776,8 @@ normieren über die **EELS-Elemente**, geben also nicht die EDX-Absolutwerte
 >
 > **HL-Anzeige Roh/PCA:** Ist der Umschalter **„HL-Anzeige: PCA-entrauscht"**
 > (§3b) an, zeigt die **HL**-Kurve das entrauschte Signal (Label „HL (PCA)").
-4. **„Bearbeiten & Export …"** öffnet die gezeigte Spektren-Ansicht (HL/LL/Modell
-   **bzw. den ROI-Fit**) im **Figuren-Editor** (Größe, Schrift, Titel/Achsen,
+4. **„Bearbeiten & Export …"** öffnet die gezeigte Spektren-Ansicht (HL/LL/Modell,
+   Einzelpixel oder ROI-Mittel) im **Figuren-Editor** (Größe, Schrift, Titel/Achsen,
    Export als PNG/PDF/SVG). Für ein schnelles PNG genügt auch das 💾-Symbol in
    der Werkzeugleiste über dem Plot.
 
@@ -760,145 +797,37 @@ Direkt am Pixel-Spektrum — hilfreich an **lokalen Kompositionsgrenzen**:
   + Liste (mit Onset/Major-minor). Über die Knöpfe lassen sie sich direkt in die
   Quantifizierungs-Elemente übernehmen (→ Elemente / → Nur-Fit).
 
-### ROI-Mittel (Zeile „ROI") — Vorschau und Fit
+### ROI-Ansicht (Auswahl „Ansicht:")
 
-Für **schwache Signale** (z. B. N) und **lokale Bereiche** (harte Kompositions-
-grenzen) viel aussagekräftiger als ein Einzelpixel und schneller als die ganze
-Karte. **„ROI (Bereich ziehen)"** anhaken → auf der **Navigator-Karte** ein
-Rechteck aufziehen. Dann gibt es zwei Wege:
+Die im Reiter **„ROI"** (§8a) angelegten ROIs erscheinen hier als **farbige
+Kästen mit Namen** auf der Navigator-Karte. Über **„Ansicht:"** schaltest du
+zwischen **„Einzelpixel"** und **„ROI: <Name>"** um. In der ROI-Ansicht zeigt
+der Inspektor das über die ROI **gemittelte Signal** und die **mittlere
+Modellkurve aus dem vorhandenen Karten-Fit**. Dabei wird **nichts neu
+gefittet**. Die Ansicht folgt den Häkchen **HL/LL/Modell/Untergrund** und dem
+**Roh/PCA**-Schalter (§3b). Bei „Gesamte Karte" bleiben ausgeschlossene Pixel
+(§7) außen vor. Ein **Klick in die Karte** schaltet zurück auf Einzelpixel.
 
-**a) Sofort-Vorschau (ohne Neu-Fit).** Beim Aufziehen erscheint **automatisch**
-rechts das über das ROI **gemittelte Signal** **und** die **mittlere Modellkurve
-aus dem bereits vorhandenen (Vollkarten-)Fit** — es wird **nichts neu gefittet**.
-Ideal, um nach einem Karten-Fit schnell in einen Bereich hineinzusehen. Die
-Vorschau folgt den **HL/LL/Modell**-Häkchen und dem **Roh/PCA**-Schalter (§3b).
-
-**b) ROI-Spektrum fitten (eigener Neu-Fit).** **„ROI-Spektrum fitten"** mittelt
-das ROI zu **einem** Spektrum und fittet es frisch mit den **Einstellungen des
-Quantifizierungs-Reiters** — z. B. **mit Feinstruktur** oder um gezielt einen
-kleinen Bereich zu quantifizieren. Rechts Daten + Modell, daneben die **at% ± σ**
-des Bereichs (σ aus der Fit-Standardabweichung — je kleiner, desto verlässlicher).
-
-**Gegenprobe Karte ↔ ROI-Fit (automatisch).** Ist das gewählte Modell bereits als
-**Karte** gefittet, steht unter dem Ergebnis zusätzlich, welche Zusammensetzung
-**die Karte im selben ROI** liefert — mit Differenz in Klammern und der Angabe,
-ob die Karte auf **Roh-** oder **PCA-Daten** gefittet wurde. Der ROI-Fit läuft
-immer auf den **aufsummierten Rohdaten** und ist damit die Referenz: viel Signal,
-keine PCA. Die Karten-Zahl wird passend dazu aus den im ROI **gemittelten
-Intensitäten** gebildet (nicht als Mittel der Pixel-at%). Weicht ein Element um
-mehr als **2 at%** bzw. **2σ** ab, erscheint eine Warnung: Dann verfälscht der
-Pixel-Fit die Zahlen — bei PCA-Karten typischerweise, weil PCA schwache Kanten
-geglättet/verschoben hat, bei Rohkarten, weil das Einzelpixel zu wenig Signal hat.
-Am besten ein ROI in einem homogenen Bereich wählen. Ergebnis steht auch im Protokoll.
-
-> **Ein** Spektrum, **eine** Zusammensetzung. Für eine **Orts-Karte** des Bereichs
-> ist der Reiter **„ROI"** zuständig (§8a) — nicht verwechseln.
-> Der ROI-Fit baut ein **eigenes** Modell auf dem gemittelten Spektrum. **„Modell
-> erstellen" ist nicht nötig** — er übernimmt die aktuellen Quant-Reiter-
-> Einstellungen. Voraussetzung: **ZLP ausgerichtet** und **Elemente eingetragen**.
-> (Die **Sofort-Vorschau** setzt einen vorhandenen Fit voraus, der **Neu-Fit**
-> nicht.)
-
-### Netto-Kante / Bindung (ELNES)
-
-Um den **Bindungszustand** eines Elements zu prüfen (z. B. **N₂-Gas in Poren vs.
-gebundenes Nitrid**), braucht man die **reine Kantenform** — frei von der
-überlappenden Nachbarkante (N-K überlappt Mo-M₂,₃!).
-
-1. Bereich ziehen (ROI) **oder** ein Pixel wählen.
-2. **„Netto-Kante:"** das zu isolierende Element wählen (z. B. **N**).
-3. **Methode** wählen (Auswahl neben dem Element):
-   - **„Modell (voll − Element)"** (Standard): das Spektrum wird mit **allen**
-     Elementen gefittet; gezeigt wird **Daten − (Modell ohne die Kanten dieses
-     Elements)** = Daten − Untergrund − Nachbarkanten. Nötig bei **überlappenden**
-     Kanten (N-K auf Mo-M₂,₃).
-   - **„Vorkanten-Power-Law"**: klassischer Power-Law-Fit im Fenster **30–3 eV vor
-     der Kante**, extrapoliert und abgezogen. Die **sauberste ELNES für frei
-     stehende Kanten** (z. B. **S-L₂,₃** in MoS₂) — aber nur **bis zur nächsten
-     Kante** gültig (bei S: bis Mo-M₄,₅ ≈ 227 eV).
-4. **„zeigen (ELNES)"** → die **isolierte, experimentelle Kante** — auf ihre
-   Onset-Region gezoomt, mit Markern (Mo-M₃/N-K/Mo-M₂).
-
-> Früher wurde **ohne** das Element gefittet und das Residuum gezeigt. Das verzerrt
-> den Untergrund (er muss die fehlende Kante auffangen → Vorkante negativ, Nachkante
-> wellig). Zusätzlich fehlte durch einen HyperSpy-2.4-Fehler der Untergrund in der
-> Modellkurve ganz (Netto-Kante ≈ Rohdaten). Beides ist behoben.
-
-5. Kontrolle: vor der Kante muss die Netto-Kurve **um 0** liegen. Ein Sprung bei
-   **~284 eV** ist die **C-K-Kante** (Trägerfilm/Kontamination), nicht Teil der
-   gesuchten Kante.
-6. **„vergleichen"** (der Kern des Vergleichs — genau lesen):
-   - Der Haken **speichert einfach die vorige Messung**: die **zuletzt gezeigte**
-     Netto-Kante bleibt beim nächsten „zeigen"-Klick **stehen**, und die **neue**
-     wird **darübergelegt** — statt sie zu ersetzen. „Vorige" = das Ergebnis deines
-     **letzten „zeigen"-Klicks**.
-   - So vergleichst du **zwei Orte**: (a) ROI auf die **Pore** → „zeigen"; (b) Haken
-     **„vergleichen"** setzen; (c) ROI auf die **Matrix** verschieben → „zeigen" →
-     **beide Kurven übereinander**.
-   - **Einzelpixel** (ohne ROI) geht genauso: Ort **A** anklicken → „zeigen"; Haken
-     **„vergleichen"** setzen; Ort **B** anklicken → „zeigen". Wichtig: solange der
-     Haken gesetzt ist **und** eine Referenz existiert, **verwirft** der Klick auf
-     B die Referenzkurve **nicht** mehr (sie bleibt stehen, nur der Pixel-Marker
-     wandert); erst „zeigen" legt die Kante von B darüber. *(Ohne Haken ersetzt
-     jeder Pixel-Klick wie gewohnt das Spektrum.)* Einzelpixel sind allerdings
-     **verrauschter** — für die Bindungsdeutung ist ein **ROI vorzuziehen**.
-   - **Warum sie sich unterscheiden:** die zwei Kurven stammen aus **zwei
-     verschiedenen Bereichen** (unterschiedliches lokales Untergrundniveau → leicht
-     andere Höhe). Kämen sie aus **demselben** ROI, wären sie **identisch** und lägen
-     exakt übereinander (der Fit ist deterministisch).
-   - **„Vergleich zurücksetzen"** löscht die gespeicherte vorige Kurve — der nächste
-     „zeigen"-Klick startet wieder allein. (Ohne Haken ersetzt ohnehin jeder Klick
-     die vorige.)
-   - Die Kurven tragen **Ort und Methode im Namen** (`Netto N · ROI[11-13,7-9] ·
-     Modell` vs. `Netto N · Px(0,0) · Vorkante`), damit man sie auseinanderhält.
-7. **Untergrund mitzeigen** (Häkchen **„Untergrund"** oben neben HL/LL/Modell):
-   „zeigen (ELNES)" zeichnet dann zusätzlich die **Daten** (das gefittete
-   Spektrum), die **abgezogene Kurve** (gestrichelt; Methode Modell: *Untergrund +
-   Nachbarkanten (ohne N)*, also inkl. Mo-M₂,₃ unter N-K; Methode Vorkante: das
-   Power-Law) und bei Methode Modell den **reinen PowerLaw-Untergrund**
-   (gepunktet). Es gilt exakt **Netto = Daten − abgezogene Kurve**. Mit
-   „vergleichen" bleiben alle Kurven der vorigen Messung stehen. Über **„Daten
-   (CSV) …"** / den Figuren-Editor landet jede Kurve als **eigene Spalte** im
-   Export.
+> ROIs **anlegen**, das Mittelspektrum **fitten (at% ± σ)** und die **Netto-Kante
+> (ELNES)** gibt es nur im Reiter **„ROI"** (§8a). Dort wird immer das **Mittel
+> aller Pixel einer benannten ROI** verwendet. Ein stiller Rückfall auf ein
+> einzelnes Pixel ist damit ausgeschlossen.
 
 ### Untergrund-Kurve im Pixel-Inspektor
 
-Das Häkchen **„Untergrund"** (Standard aus) blendet den **gefitteten Untergrund**
-(PowerLaw des Modells, plus Kanten, deren Onset vor dem Fitbereich liegt und die
-exspy als Untergrund führt) als **eigene, gestrichelte Kurve** ein:
+Das Häkchen **„Untergrund"** ist standardmäßig aus. Es blendet den **gefitteten
+Untergrund** als **eigene, gestrichelte Kurve** ein: das PowerLaw des Modells,
+dazu Kanten, deren Onset vor dem Fitbereich liegt und die exspy als Untergrund
+führt.
 
 - **Einzelpixel**: mit den Parametern dieses Pixels (wie die Modellkurve).
-- **ROI-Sofort-Vorschau**: über das ROI gemittelt (kein Neu-Fit).
-- **„ROI-Spektrum fitten"**: der Untergrund **dieses** ROI-Fits.
-- **„zeigen (ELNES)"**: siehe Punkt 7 oben.
+- **ROI-Ansicht**: über die ROI gemittelt (kein Neu-Fit).
 
-Gezeigt wird er über die **Spanne des Fitbereichs** (erster bis letzter
-gefitteter Kanal); darunter ist er leer, weil die Power-Law-Extrapolation zu
-kleinen Energien explodiert und dort nicht gefittet ist. Beim **Export**
-(„Daten (CSV) …" an der Grafik oder Figuren-Editor) wird er als **eigene
-Spalte** mitgeschrieben; im Figuren-Editor ist er als „gestrichelt" vorbelegt.
-
-> **Zwei Proben vergleichen** (verschiedene Sessions): je Session ROI wählen →
-> mit „Untergrund" „zeigen (ELNES)" (N) → CSV exportieren und extern
-> überlagern. Für **arbitrary units** nicht die Roh-Counts vergleichen
-> (I₀/Dicke/Belichtung unterscheiden sich), sondern normieren, z. B. jede
-> Kurve durch den **Untergrund bei der N-K-Kante** (≈ Sprungverhältnis) oder
-> durch die **Mo-/S-Netto-Intensität** derselben Session. Die Energieachsen
-> der Sessions sind verschieden (Eigenheit 21) → je Kurve die **eigene x-Spalte**
-> nutzen.
-
-**Deutung:** scharfer **π\*-Peak auf ~401 eV** (+ σ\* ~417) → **molekulares N₂**;
-**breite/verschobene** Kante → **Mo-N-Bindung (Nitrid)**. **Flach/kein Peak** →
-in diesem Bereich **kein nachweisbares N**.
-
-> ⚠️ Qualitativ (Bindungs-Fingerabdruck), **keine** Quantifizierung. Der Fit läuft
-> hier **bewusst OHNE Feinstruktur**: Die N-K (401) liegt im Feinstruktur-Fenster
-> der Mo-M₂,₃ (395–420) — mit Feinstruktur würden die freien Mo-Koeffizienten den
-> **gesuchten N-Peak mitschlucken** und ihn im Residuum verstecken. Ohne Feinstruktur
-> bleibt der scharfe N-Peak sichtbar (die glatte Mo-Restabweichung ist breit und gut
-> vom scharfen N-Peak unterscheidbar). Die definitive **N₂-Vibrationsstruktur**
-> (~0,24 eV) braucht **Monochromator-Auflösung**; ohne die ist die Unterscheidung
-> plausibel, aber nicht wasserdicht.
+Gezeigt wird er über die **Spanne des Fitbereichs**, vom ersten bis zum letzten
+gefitteten Kanal. Darunter bleibt er leer, weil die Power-Law-Extrapolation zu
+kleinen Energien explodiert und dort nicht gefittet ist. Beim **Export** wird er
+als **eigene Spalte** mitgeschrieben (über „Daten (CSV) …" an der Grafik oder den
+Figuren-Editor). Im Figuren-Editor ist er als „gestrichelt" vorbelegt.
 
 ---
 
@@ -917,7 +846,45 @@ lässt sich eine ROI mit mehreren Modellen auswerten und mehrere ROIs vergleiche
 - Klick in der **ROI-Liste** wählt eine ROI aus (Navigator-Markierung und
   Mittelspektrum folgen). **Umbenennen / Löschen** darunter.
 - Wer direkt nach dem Ziehen fittet, bekommt die Auswahl automatisch als
-  „ROI n" gespeichert — Ergebnisse sind also **immer** einer ROI zugeordnet.
+  „ROI n" gespeichert. Ergebnisse sind also **immer** einer ROI zugeordnet.
+- **„+ Gesamte Karte als ROI"** legt die ROI „Gesamte Karte" an. Sie mittelt
+  alle Pixel und lässt die ausgeschlossenen Bereiche (§7) weg. Sie dient als
+  Referenz für Mittelwerte und ELNES.
+- Im **Pixel-Inspektor** erscheinen dieselben ROIs als Kästen und lassen sich
+  dort als Mittel-Vorschau ansehen („Ansicht:", §8).
+- **Ausgeschlossene Pixel** (§7, „Pixel ausschließen …") werden in **jeder** ROI
+  nicht mitgemittelt, auch in Rechteck-ROIs.
+
+**t/λ-Fenster: Pixel mit stark abweichender Dicke weglassen.** Dafür muss die
+Dicke bestimmt sein (§3). Unter der ROI-Liste wählst du für die
+**ausgewählte ROI**:
+- **„Median ± %"**: Es bleiben nur Pixel, deren t/λ höchstens so viel Prozent
+  vom Median der ROI abweicht. Damit fallen dicke Säulen, Löcher oder
+  Kantenbereiche heraus. Ein guter Start sind 15 %.
+- **„absolut"**: t/λ **von–bis**, z. B. um in mehreren Proben bei gleicher Dicke
+  zu vergleichen. Als Startwert steht Median ± 15 % der ROI drin.
+- **„aus"**: alle Pixel des Rechtecks (ohne ausgeschlossene).
+
+Mit **„Anwenden"** wird das Fenster übernommen. Die verworfenen Pixel erscheinen
+im Navigator **magenta**. Unter dem Fenster und in der ROI-Liste steht, wie
+viele Pixel übrig bleiben (z. B. „t/λ Median ± 15 % (0.34–0.46), 138 von 150
+px").
+
+Das Fenster wirkt überall dort, wo die ROI gemittelt wird:
+- Mittelspektrum-Fit und Karten-Gegenprobe
+- ELNES (Pixelzahl und S/N in der Legende)
+- Mittel-Vorschau im ROI-Reiter und im Pixel-Inspektor
+
+**Pixelkarten** werden weiterhin über das ganze Rechteck gefittet. Pixel
+außerhalb des Fensters werden nur ausgeblendet und nicht mitgemittelt, auch
+im Übersichtsbild-Overlay.
+
+In der Ergebnistabelle (CSV, Bericht) steht die verwendete Auswahl mit. Ein
+neues Fenster ändert alte Ergebnisse **nicht**: Zum Aktualisieren neu fitten.
+
+> Besteht eine ROI etwa **zur Hälfte** aus dicken und dünnen Pixeln, liegt der
+> Median dazwischen, und „Median ± %" lässt keine Pixel übrig. Das Programm
+> meldet das. Dann ein **absolutes** Fenster verwenden oder die ROI enger ziehen.
 
 **2. Modell** — Auswahl des Quantifizierungsmodells, dessen Einstellungen
 (Elemente, Bereiche, GOS, Feinstruktur, Kalibrierung) verwendet werden. Mit
@@ -928,23 +895,124 @@ jedem Modell ausgewertet, das Elemente hat.
 - **„Mittelspektrum fitten (at% ± σ)"** — mittelt die ROI zu **einem** Spektrum
   (Rohdaten, hohes S/N) und fittet es. Schnell. Ist das Modell schon als Karte
   gefittet, prüft das Programm zusätzlich, was die **Karte im selben ROI** liefert
-  (Spalte „Karte-Gegenprobe": ✓ oder ⚠ mit Abweichung, siehe Pixel-Inspektor §8).
+  (Spalte „Karte-Gegenprobe": ✓ oder ⚠ mit Abweichung, siehe unten).
   Ein erneuter Fit desselben Paares ROI × Modell ersetzt nur dieses Ergebnis.
 - **„ROI-Karte fitten (pixelweise)"** — fittet nur die ROI pixelweise (eigenes
   Modell, z. B. **mit Feinstruktur** um eine Pore). Ergebnis im rechten Reiter
   **„ROI-Karte"** mit denselben Anzeige-/Export-Werkzeugen wie die Vollkarten
   (Ergebnis-Art links unter „ROI-Karte: Anzeige"). Ins Übersichtsbild legen:
   Reiter **„Übersichtsbilder"**, Overlay-Quelle **„ROI-Karte"** (siehe 8b).
-  *Derzeit eine ROI-Karte je Session — ein neuer Karten-Fit ersetzt sie.*
+  Je **ROI × Modell** wird eine eigene Pixelkarte gespeichert. Ein neuer
+  Karten-Fit desselben Paares ersetzt nur diese Karte. Welche Karte angezeigt
+  wird, wählst du links unter „ROI-Karte: Anzeige" → **„Karte:"** (ROI · Modell)
+  oder per Klick auf eine Tabellenzeile mit Pixelkarte. **„Löschen"** daneben
+  verwirft die angezeigte Karte. Die Karten werden mit der Session gespeichert
+  (Unterordner `roi_maps/`).
+
+**4. Netto-Kante (ELNES) — Bindungszustand**
+
+Um den **Bindungszustand** eines Elements zu prüfen (z. B. **N₂-Gas in Poren vs.
+gebundenes Nitrid**), braucht man die **reine Kantenform**. Sie muss frei von
+der überlappenden Nachbarkante sein: N-K überlappt Mo-M₂,₃!
+
+Die Netto-Kante wird **immer auf dem Mittelspektrum einer benannten ROI**
+berechnet, nie auf einem Einzelpixel. Erst die Mittelung über viele Pixel
+liefert genug Signal für die Feinstruktur. Für den **Gesamtüberblick** gibt es
+**„+ Gesamte Karte als ROI"**: Diese ROI mittelt alle Pixel und lässt dabei die
+ausgeschlossenen Bereiche (§7) weg.
+
+1. **Element** wählen (z. B. **N**). Die Liste enthält die Elemente des unter
+   „2. Modell" gewählten Modells.
+2. **Methode** wählen:
+   - **„Modell (voll − Element)"** (Standard): Das Mittelspektrum wird mit
+     **allen** Elementen gefittet. Gezeigt wird **Daten − (Modell ohne die Kanten
+     dieses Elements)**, also Daten − Untergrund − Nachbarkanten. Diese Methode
+     ist bei **überlappenden** Kanten nötig (N-K auf Mo-M₂,₃).
+   - **„Vorkanten-Power-Law"**: klassischer Power-Law-Fit im Fenster **30–3 eV vor
+     der Kante**, extrapoliert und abgezogen. Sie liefert die **sauberste ELNES für
+     frei stehende Kanten** (z. B. **S-L₂,₃** in MoS₂). Sie gilt aber nur **bis zur
+     nächsten Kante**, bei S also bis Mo-M₄,₅ ≈ 227 eV.
+3. **„Gewählte ROI"** berechnet die Netto-Kante der ausgewählten ROI, **„Alle
+   ROIs"** die aller ROIs in einem Durchgang. Die Kurven werden **übereinander
+   gelegt**, jede in der Farbe ihrer ROI und auf die Onset-Region gezoomt (mit
+   Kanten-Markern). Eine erneute Berechnung derselben ROI ersetzt nur deren
+   Kurve. **„Kurven löschen"** leert die Grafik. Umbenennen oder Löschen einer
+   ROI wirkt sich auch auf ihre Kurve aus.
+4. **Legende lesen.** Zu jeder Kurve stehen die **Pixelzahl** und ein **S/N**.
+   Das S/N wird aus der Zählstatistik im Fenster 0–30 eV nach dem Onset
+   berechnet: Summe(Netto)·√N / √Summe(Daten). Es wächst mit √(Pixelzahl).
+   - Unterschiede zwischen zwei Kurven, die **deutlich kleiner als ~1/S/N** der
+     Kantenhöhe sind, sind **nicht signifikant**.
+   - Bei ROIs unter **9 Pixeln** erscheint eine **Warnung**. Dort ist die
+     Feinstruktur kaum vom Rauschen zu trennen.
+   - Sind die Daten nicht in Counts skaliert, taugt das S/N nur als **relativer
+     Vergleich** zwischen ROIs.
+5. **„Daten + abgezogene Kurven mitzeigen"** zeichnet zusätzlich die **Daten**
+   (das gefittete Mittelspektrum), die **abgezogene Kurve** (gestrichelt) und bei
+   Methode Modell den **reinen PowerLaw-Untergrund** (gepunktet). Die abgezogene
+   Kurve ist bei Methode Modell *Untergrund + Nachbarkanten (ohne N)*, also inkl.
+   Mo-M₂,₃ unter N-K. Bei Methode Vorkante ist es das Power-Law. Es gilt exakt
+   **Netto = Daten − abgezogene Kurve**. Beim Export über den Figuren-Editor bzw.
+   „Daten (CSV) …" landet jede Kurve als **eigene Spalte**.
+6. **Kontrolle:** Vor der Kante muss die Netto-Kurve **um 0** liegen. Ein Sprung
+   bei **~284 eV** ist die **C-K-Kante** (Trägerfilm/Kontamination) und gehört
+   nicht zur gesuchten Kante.
+
+**Deutung:**
+- Ein scharfer **π\*-Peak bei ~401 eV** (+ σ\* ~417) spricht für **molekulares N₂**.
+- Eine **breite/verschobene** Kante spricht für eine **Mo-N-Bindung (Nitrid)**.
+- Ist die Kurve **flach, ohne Peak**, ist in dieser ROI **kein N nachweisbar**.
+
+Typischer Vergleich: ROIs **„Pore"** und **„Matrix"** anlegen, dazu „Gesamte
+Karte". Dann **„Alle ROIs"** ausführen, und die drei Kurven liegen
+übereinander.
+
+> ⚠️ Das Ergebnis ist qualitativ (ein Bindungs-Fingerabdruck), **keine**
+> Quantifizierung. Der Fit läuft hier **bewusst OHNE Feinstruktur**, auch wenn das
+> Modell sie eingeschaltet hat. Der Grund: Die N-K (401) liegt im
+> Feinstruktur-Fenster der Mo-M₂,₃ (395–420). Mit Feinstruktur würden die freien
+> Mo-Koeffizienten den **gesuchten N-Peak mitschlucken**. Die definitive
+> **N₂-Vibrationsstruktur** (~0,24 eV) braucht **Monochromator-Auflösung**. Ohne
+> sie ist die Unterscheidung plausibel, aber nicht wasserdicht.
+
+> **Zwei Proben vergleichen** (verschiedene Sessions): Je Session wählst du die
+> ROI, schaltest „Daten + abgezogene Kurven" ein, exportierst als CSV und legst
+> die Kurven extern übereinander. Für **arbitrary units** nicht die Roh-Counts
+> vergleichen, denn I₀, Dicke und Belichtung unterscheiden sich. Stattdessen
+> normieren, z. B. jede Kurve durch den **Untergrund bei der N-K-Kante**
+> (≈ Sprungverhältnis) oder durch die **Mo-/S-Netto-Intensität** derselben
+> Session. Die Energieachsen der Sessions sind verschieden (Eigenheit 21), also
+> je Kurve die **eigene x-Spalte** nutzen.
+
+**Gegenprobe Karte ↔ Mittelspektrum-Fit (automatisch).** Ist das gewählte
+Modell bereits als **Karte** gefittet, prüft das Programm, welche
+Zusammensetzung **die Karte in derselben ROI** liefert. Dazu gehören die
+Differenz und die Angabe, ob die Karte auf **Roh-** oder **PCA-Daten** gefittet
+wurde.
+- Der Mittelspektrum-Fit läuft immer auf den **aufsummierten Rohdaten** und ist
+  damit die Referenz: viel Signal, keine PCA.
+- Die Karten-Zahl wird passend dazu aus den in der ROI **gemittelten
+  Intensitäten** gebildet, nicht als Mittel der Pixel-at%.
+- Weicht ein Element um mehr als **2 at%** bzw. **2σ** ab, verfälscht der
+  Pixel-Fit die Zahlen. Bei PCA-Karten liegt das typischerweise daran, dass PCA
+  schwache Kanten geglättet oder verschoben hat. Bei Rohkarten hat das
+  Einzelpixel zu wenig Signal.
+- Am besten eine ROI in einem homogenen Bereich wählen.
 
 **Ergebnistabelle (rechts, „Ergebnisse (ROI × Modell)")** — eine Zeile je ROI und
-Modell: at% ± σ je Element, Karte-Gegenprobe, **Fingerabdruck** der
-Modell-Einstellungen (mit Vorlagenname, siehe §4 „Modell-Vorlagen") und Zeitpunkt.
-Klick auf eine Zeile wählt ROI und Modell aus. **„Tabelle als CSV …"** exportiert
+Modell: at% ± σ je Element, Karte-Gegenprobe, **Pixelkarte** (✓, falls für das
+Paar eine Pixelkarte existiert), **Fingerabdruck** der Modell-Einstellungen (mit
+Vorlagenname, siehe §4 „Modell-Vorlagen") und Zeitpunkt. Paare, die nur eine
+Pixelkarte haben, stehen mit „–" bei den at% in der Tabelle. Klick auf eine Zeile
+wählt ROI und Modell aus und zeigt die zugehörige Pixelkarte. **„Tabelle als CSV …"** exportiert
 alles (Semikolon-getrennt, Dezimalkomma — direkt in Excel). Die Tabelle steht
 auch in der Auswertungs-Zusammenfassung.
 
-> Ältere Sessions mit einer ROI-Karte werden beim Laden als **„ROI 1"** übernommen.
+> Ältere Sessions mit **einer** ROI-Karte (Unterordner `roi/`) werden beim Laden
+> übernommen. Die Karte landet bei der ROI, mit der sie gefittet wurde, oder
+> bei sehr alten Sessions in der neuen ROI **„ROI 1"** unter dem Modellnamen
+> **„ROI-Karte (alt)"**. Beim nächsten Speichern wird `roi/` durch `roi_maps/`
+> ersetzt.
 > Der Fit des Mittelspektrums läuft immer auf den **Rohdaten**, auch wenn das
 > Modell für die Karte auf PCA-Daten eingestellt ist.
 
@@ -973,11 +1041,12 @@ durchaus relevant sein.
    Über **Overlay-Quelle** wählen:
    - **Quant-Karte** — die **volle** Quantifizierungs-Karte, in die „Spectrum
      Image"-SI-Box gelegt.
-   - **ROI-Karte** — die im Reiter **ROI** gefittete Teil-Karte, an ihrer
+   - **ROI-Karte** — eine im Reiter **ROI** gefittete Pixelkarte, an ihrer
      **echten Position innerhalb** der SI-Box (z. B. um eine Pore).
 
-   Bei mehreren Modellen (§4) wählt **„Modell:"**, aus welchem Modell die Karten
-   kommen (z. B. Roh- vs. PCA-Modell). Dann **Element**, **Farbskala** und
+   Bei **Quant-Karte** wählt **„Modell:"**, aus welchem Modell die Karten kommen
+   (z. B. Roh- vs. PCA-Modell). Bei **ROI-Karte** listet dieselbe Auswahl die
+   gespeicherten Pixelkarten als **„ROI · Modell"**. Dann **Element**, **Farbskala** und
    **Deckkraft** wählen. **„(kein Overlay)"** in der Element-Auswahl blendet das
    Overlay wieder aus. Voraussetzung: das Bild hat die „Spectrum Image"-Box und die
    jeweilige Karte ist berechnet/gefittet. Das Overlay bleibt beim **Export**
@@ -1359,7 +1428,7 @@ Pflicht-Gegenproben:
 
 1. **Zweite Messung der Referenzprobe** mit derselben Referenz → Erwartung N ≈ 0.
 2. **EDX** als Anker (N, O, S/Mo) – mit den Vorbehalten aus §7.
-3. **Netto-Kante** (Pixel-Inspektor, „Modell (voll − Element)", N): vor 395 eV ≈ 0.
+3. **Netto-Kante** (Reiter ROI, ROI „Gesamte Karte", „Modell (voll − Element)", N): vor 395 eV ≈ 0.
 
 ### Schritt 10 – Speichern und dokumentieren
 

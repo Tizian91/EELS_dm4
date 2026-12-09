@@ -240,6 +240,34 @@ class SpectrumCanvas(_CanvasBase):
         self._refresh_candidates()
         self.canvas.draw_idle()
 
+    def autoscale_y_visible(self) -> None:
+        """y-Achse auf die Kurven im sichtbaren x-Fenster skalieren.
+
+        Nach einem x-Zoom (z. B. auf eine Kante fuer ELNES) wuerde sonst der
+        Bereich ausserhalb (etwa ~70 eV) die y-Skala bestimmen und die Kante
+        flach druecken. Kanten-Marker (Achsenkoordinaten) werden ignoriert.
+        """
+        ax = self.ax
+        lo, hi = sorted(ax.get_xlim())
+        ys = []
+        for line in ax.get_lines():
+            if line.get_transform() is not ax.transData:
+                continue
+            x = np.asarray(line.get_xdata(), dtype=float)
+            y = np.asarray(line.get_ydata(), dtype=float)
+            if x.shape != y.shape:
+                continue
+            m = (x >= lo) & (x <= hi) & np.isfinite(y)
+            if m.any():
+                ys.append(y[m])
+        if not ys:
+            return
+        y = np.concatenate(ys)
+        ymin, ymax = float(y.min()), float(y.max())
+        pad = 0.05 * (ymax - ymin or abs(ymax) or 1.0)
+        ax.set_ylim(ymin - pad, ymax + pad)
+        self.canvas.draw_idle()
+
     # -- Bereichsauswahl ---------------------------------------------
     def enable_span(self, callback: Callable[[float, float], None]) -> None:
         """Aktiviert die Maus-Auswahl eines Energiebereichs."""
@@ -779,7 +807,10 @@ class ImageCanvas(_CanvasBase):
         """Rechtecke dauerhaft einblenden.
 
         ``boxes``: Liste ``{x0, y0, x1, y1 (inklusive Pixel), color, label,
-        selected}``. Ersetzt die bisherigen; bleibt nach ``plot_map`` erhalten.
+        selected, drop}``. ``drop`` (optional): Bool-Array im Bildgitter,
+        True = Pixel der ROI, die NICHT gemittelt werden (Ausschluss/t/λ-
+        Fenster) -> magenta eingefaerbt. Ersetzt die bisherigen; bleibt nach
+        ``plot_map`` erhalten.
         """
         self._boxes = list(boxes or [])
         self._draw_boxes()
@@ -803,6 +834,17 @@ class ImageCanvas(_CanvasBase):
             if sel:
                 self._box_artists.append(self.ax.add_patch(Rectangle(
                     (x, y), w, h, facecolor=col, alpha=0.18, edgecolor="none")))
+            drop = b.get("drop")
+            if drop is not None and np.any(drop):
+                from matplotlib.colors import ListedColormap
+                img = self.ax.images[0]
+                if np.shape(drop) == np.shape(img.get_array())[:2]:
+                    over = np.ma.masked_where(~np.asarray(drop, dtype=bool),
+                                              np.ones(np.shape(drop)))
+                    self._box_artists.append(self.ax.imshow(
+                        over, cmap=ListedColormap(["#ff00ff"]), alpha=0.55,
+                        extent=img.get_extent(), origin=img.origin,
+                        interpolation="nearest", zorder=3, vmin=0, vmax=1))
             self._box_artists.append(self.ax.add_patch(Rectangle(
                 (x, y), w, h, fill=False, edgecolor=col,
                 lw=2.4 if sel else 1.3, ls="-" if sel else "--")))

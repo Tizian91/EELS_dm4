@@ -115,8 +115,6 @@ class MainWindow(QMainWindow):
         # fuer die Kantenmarker (auch ohne erstelltes Modell).
         self.inspect_tab.add_element_cb = self.quant_tab._add_element
         self.inspect_tab.get_elements = self.quant_tab.current_elements
-        # ROI-Fit im Pixel-Inspektor nutzt die Fit-Einstellungen des Quant-Tabs.
-        self.inspect_tab.get_quant_config = self.quant_tab.quant_config
         # Uebersichtsreiter nutzt die Farbskala (current_spec) der Quant-/ROI-
         # Karten-Canvas, damit das eingeblendete Overlay denselben Farbbalken hat.
         self.reference_tab._quant_spec = self.quant_tab.canvas_maps.current_spec
@@ -183,6 +181,7 @@ class MainWindow(QMainWindow):
         if self.tabs.widget(index) is self.reference_tab:
             # Neu zeichnen: uebernimmt auch eine inzwischen im Karten-Reiter
             # geaenderte Farbskala ins Overlay (_show ruft _sync_map_combo).
+            self.reference_tab._refresh_model_combo()   # neue ROI-Karten
             self.reference_tab._show()
         if self.tabs.widget(index) is self.roi_tab and not self.busy:
             self.roi_tab.refresh_navigator()

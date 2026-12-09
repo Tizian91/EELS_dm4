@@ -33,9 +33,20 @@ Priorisierte Wunschliste (Stand aktuelle Sitzung). Status: [ ] offen,
 ## ROI als Objekt
 - [x] **Schritt 1** — benannte ROIs (Liste, Navigator-Anzeige, Speichern),
       Mittelspektrum-Fit je ROI × Modell, Ergebnistabelle + CSV, Bericht.
-- [ ] **Schritt 2** — Pixelkarten je ROI × Modell speichern/auswählen;
-      Übersichtsbild-Overlay wählt ROI + Modell; Pixel-Inspektor nutzt die
-      ROI-Liste statt eigenem Rechteck.
+- [x] **Schritt 2** — Pixel-Inspektor: nur noch Anzeige benannter ROIs
+      (Kästen, Ansicht „ROI: Name"), kein eigenes Rechteck/Fit/ELNES.
+- [x] **Schritt 3** — ELNES im ROI-Reiter (immer ROI-Mittel), ROI „Gesamte
+      Karte" (respektiert Ausschluss), Pixelzahl + S/N, Warnung < 9 px,
+      Overlay mehrerer ROIs.
+- [x] **Schritt 4** — Pixelkarten je ROI × Modell speichern/auswählen
+      (roi_maps/), Tabelle + Auswahl, Übersichtsbild-Overlay wählt ROI · Modell,
+      alte roi/-Sessions werden migriert.
+- [x] **t/λ-Fenster je ROI** (Median ± % oder absolut) + Pixel-Ausschluss in
+      allen ROIs; verworfene Pixel magenta im Navigator.
+- [x] **Fensterkarte** (Zwei-Fenster-Methode, ohne Modell) mit Warnung bei
+      überlappenden Kanten.
+- [ ] Optional: „Auswahl als ROI speichern" direkt im Pixel-Inspektor.
+- [ ] MLLS-Referenz aus einer benannten ROI erzeugen.
 
 ## PCA (Bewertung + Interpretation)
 - [x] **PCA-Bewertung** — Struktur-Kriterium, Gavish-Donoho-Rauschschwelle,

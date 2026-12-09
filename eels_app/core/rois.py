@@ -77,9 +77,182 @@ def rect(roi: Dict[str, Any]) -> Tuple[int, int, int, int]:
     return int(roi["x0"]), int(roi["y0"]), int(roi["x1"]), int(roi["y1"])
 
 
-def n_pixels(roi: Dict[str, Any]) -> int:
+def n_pixels(roi: Dict[str, Any], session: Optional[EELSSession] = None) -> int:
+    """Anzahl gemittelter Pixel (ohne ausgeschlossene / ausserhalb t/λ-Fenster)."""
+    if session is not None:
+        try:
+            m, _ = pixel_mask(session, roi)
+        except ValueError:
+            return 0
+        if m is not None:
+            return int(m.sum())
     x0, y0, x1, y1 = rect(roi)
     return (x1 - x0 + 1) * (y1 - y0 + 1)
+
+
+WHOLE_NAME = "Gesamte Karte"
+
+
+def add_whole(session: EELSSession) -> Dict[str, Any]:
+    """ROI ueber das ganze Spektrenbild (respektiert den Pixel-Ausschluss)."""
+    for r in rois(session):
+        if r.get("whole"):
+            return r
+    shp = nav_shape(session)
+    if shp is None:
+        raise ValueError("Kein High-Loss-Signal geladen.")
+    nx, ny = shp
+    roi = add(session, WHOLE_NAME, 0, 0, nx - 1, ny - 1)
+    roi["whole"] = True
+    roi["color"] = "#7f7f7f"
+    return roi
+
+
+def tl_range(session: EELSSession, roi: Dict[str, Any]):
+    """t/λ-Fenster ``(lo, hi)`` der ROI oder None (kein Fenster).
+
+    ``roi["tl_window"]``: ``{"mode": "rel", "frac": 0.15}`` = Median der
+    ROI (nach Ausschluss) ± 15 %, oder ``{"mode": "abs", "lo", "hi"}``.
+    """
+    import numpy as np
+
+    w = roi.get("tl_window") or None
+    if not w:
+        return None
+    if w.get("mode") == "abs":
+        return tuple(sorted((float(w["lo"]), float(w["hi"]))))
+    from . import mlls
+    base, _ = mlls.reference_pixel_mask(
+        session, None, roi=None if roi.get("whole") else rect(roi))
+    shp = nav_shape(session)
+    t = mlls._tlambda_array(session, (shp[1], shp[0])) if shp else None
+    if t is None:
+        raise ValueError("Keine Dickenkarte (t/λ) - zuerst in der "
+                         "Vorverarbeitung die Dicke bestimmen.")
+    vals = t[base] if base is not None else t.ravel()
+    vals = vals[np.isfinite(vals)]
+    if vals.size == 0:
+        raise ValueError("Keine gültigen t/λ-Werte in der ROI.")
+    med = float(np.median(vals))
+    frac = abs(float(w.get("frac", 0.15)))
+    return med * (1.0 - frac), med * (1.0 + frac)
+
+
+def pixel_mask(session: EELSSession, roi: Dict[str, Any]):
+    """``(maske, info)`` der gemittelten Pixel im vollen Kartengitter.
+
+    Maske = Rechteck (bzw. ganze Karte) ∧ Pixel-Ausschluss ∧ t/λ-Fenster;
+    ``None`` bei SI ohne 2D-Navigation. ``info``: ``n_pixels``, ``n_rect``
+    (Pixel des Rechtecks), ``tl_range``, ``t_lambda`` (Mittel), ``text``.
+    Wirft ValueError, wenn keine Pixel uebrig bleiben oder die Dicke fehlt.
+    """
+    from . import mlls
+
+    rng = tl_range(session, roi)
+    m, st = mlls.reference_pixel_mask(
+        session, rng, roi=None if roi.get("whole") else rect(roi))
+    if m is None:
+        return None, {"n_pixels": None, "n_rect": None, "tl_range": None,
+                      "t_lambda": None, "text": ""}
+    if roi.get("whole"):
+        n_rect = int(m.size)
+    else:
+        x0, y0, x1, y1 = rect(roi)
+        n_rect = (x1 - x0 + 1) * (y1 - y0 + 1)
+    n = int(m.sum())
+    parts = []
+    if rng is not None:
+        w = roi.get("tl_window") or {}
+        if w.get("mode") == "rel":
+            parts.append(f"t/λ Median ± {100 * abs(float(w.get('frac', 0))):.0f} % "
+                         f"({rng[0]:.2f}–{rng[1]:.2f})")
+        else:
+            parts.append(f"t/λ {rng[0]:.2f}–{rng[1]:.2f}")
+    if n < n_rect:
+        parts.append(f"{n} von {n_rect} px")
+    return m, {"n_pixels": n, "n_rect": n_rect, "tl_range": rng,
+               "t_lambda": st.get("t_lambda"), "text": ", ".join(parts)}
+
+
+def mask_for(session: EELSSession, roi: Dict[str, Any]):
+    """Maske fuer die Mittelung: ``"roi"`` (reines Rechteck) oder Bool-Maske/None.
+
+    Ein Rechteck ohne ausgeschlossene Pixel und ohne t/λ-Fenster bleibt beim
+    schnellen Rechteck-Pfad (``"roi"``). Sonst die volle Maske aus
+    :func:`pixel_mask` (bei „Gesamte Karte“ ohne Einschraenkung: None = alle).
+    """
+    m, info = pixel_mask(session, roi)
+    if m is None:
+        return None if roi.get("whole") else "roi"
+    if info["n_pixels"] == info["n_rect"]:
+        return None if roi.get("whole") else "roi"
+    return m
+
+
+def dropped_pixels(session: EELSSession, roi: Dict[str, Any]):
+    """Bool-Gitter (Zeilen, Spalten): Pixel der ROI, die NICHT gemittelt werden.
+
+    Fuer die Navigator-Anzeige; None, wenn nichts wegfaellt.
+    """
+    import numpy as np
+
+    try:
+        m = mask_for(session, roi)
+    except ValueError:
+        return None
+    if m is None or isinstance(m, str):
+        return None
+    if roi.get("whole"):
+        return ~m
+    x0, y0, x1, y1 = rect(roi)
+    inside = np.zeros_like(m)
+    inside[y0:y1 + 1, x0:x1 + 1] = True
+    return inside & ~m
+
+
+def map_keep_mask(session: EELSSession, roi_name: str, shape, loc):
+    """Maske (True = zeigen/mitteln) fuer eine Pixelkarte der ROI.
+
+    Pixelkarten werden ueber das ganze Rechteck gefittet; Pixel ausserhalb des
+    t/λ-Fensters oder ausgeschlossene werden nur ausgeblendet. ``loc`` =
+    (a, c, b, d) der Karte im vollen SI. None = alles zeigen.
+    """
+    import numpy as np
+
+    try:
+        m = mask_for(session, get(session, roi_name))
+    except (KeyError, ValueError):
+        m = None
+    if m is None or isinstance(m, str):
+        from . import exclusion as exc
+        return exc.keep_mask(session, shape, loc=loc)
+    a, c, b, d = (int(v) for v in loc)
+    crop = np.asarray(m[c:d, a:b], dtype=bool)
+    return crop if crop.shape == tuple(shape) else None
+
+
+def set_tl_window(session: EELSSession, roi_name: str, window) -> Dict[str, Any]:
+    """t/λ-Fenster setzen (None = aus); prueft, dass Pixel uebrig bleiben."""
+    roi = get(session, roi_name)
+    old = roi.get("tl_window")
+    roi["tl_window"] = dict(window) if window else None
+    try:
+        _, info = pixel_mask(session, roi)
+    except ValueError:
+        roi["tl_window"] = old
+        raise
+    session.record("roi_tl_window", f"t/λ window of ROI '{roi['name']}'",
+                   roi=roi["name"], window=roi["tl_window"],
+                   selection=info.get("text"), pixels=info.get("n_pixels"))
+    return info
+
+
+def selection_text(session: EELSSession, roi: Dict[str, Any]) -> str:
+    """Kurztext der Pixelauswahl (t/λ-Fenster, n von N px) oder ''."""
+    try:
+        return pixel_mask(session, roi)[1]["text"]
+    except ValueError as exc:
+        return f"⚠ {exc}"
 
 
 def label(roi: Dict[str, Any]) -> str:
@@ -132,21 +305,111 @@ def rename(session: EELSSession, old: str, new: str) -> Dict[str, Any]:
 
 def remove(session: EELSSession, name: str) -> None:
     roi = get(session, name)
+    for entry in (roi.get("maps") or {}).values():
+        map_sessions(session).pop(entry.get("id"), None)
     rois(session).remove(roi)
 
 
+# ----------------------------------------------------------------------
+# Pixelkarten je ROI x Modell
+# ----------------------------------------------------------------------
+LEGACY_MAP_MODEL = "ROI-Karte (alt)"
+
+
+def map_sessions(session: EELSSession) -> Dict[str, Any]:
+    """Live-Kartensessions ``{id: EELSSession}`` (persistiert in roi_maps/<id>/)."""
+    if not isinstance(getattr(session, "roi_maps", None), dict):
+        session.roi_maps = {}
+    return session.roi_maps
+
+
+def _new_map_id(session: EELSSession) -> str:
+    used = set(map_sessions(session))
+    for r in rois(session):
+        used |= {e.get("id") for e in (r.get("maps") or {}).values()}
+    i = 1
+    while f"m{i}" in used:
+        i += 1
+    return f"m{i}"
+
+
+def store_map(session: EELSSession, roi_name: str, model_name: str,
+              map_session: Any, loc, record: bool = True) -> Dict[str, Any]:
+    """Pixelkarte der ROI fuer ``model_name`` ablegen (ersetzt nur dieses Paar)."""
+    roi = get(session, roi_name)
+    maps = roi.setdefault("maps", {})
+    old = maps.get(model_name)
+    mid = old["id"] if old and old.get("id") else _new_map_id(session)
+    fp, tpl = _settings_fingerprint(session, model_name)
+    entry = {"id": mid, "loc": [int(v) for v in loc], "time": _now(),
+             "fingerprint": fp, "template": tpl}
+    maps[model_name] = entry
+    map_sessions(session)[mid] = map_session
+    if record:
+        session.record("roi_map", f"Pixel map of ROI '{roi['name']}'",
+                       roi=roi["name"], model=model_name, region=label(roi),
+                       pixels=n_pixels(roi), fingerprint=fp, template=tpl)
+    return entry
+
+
+def map_entries(session: EELSSession) -> List[Dict[str, Any]]:
+    """Alle vorhandenen Pixelkarten: ``{roi, model, id, loc, color, ...}``."""
+    out = []
+    live = map_sessions(session)
+    for r in rois(session):
+        for model_name, e in (r.get("maps") or {}).items():
+            if e.get("id") in live:
+                out.append(dict(e, roi=r["name"], model=model_name,
+                                color=r.get("color")))
+    return out
+
+
+def get_map(session: EELSSession, roi_name: str, model_name: str):
+    """``(kartensession, loc)`` des Paares oder ``(None, None)``."""
+    try:
+        e = (get(session, roi_name).get("maps") or {}).get(model_name)
+    except KeyError:
+        return None, None
+    if not e or e.get("id") not in map_sessions(session):
+        return None, None
+    return map_sessions(session)[e["id"]], tuple(e["loc"])
+
+
+def remove_map(session: EELSSession, roi_name: str, model_name: str) -> None:
+    roi = get(session, roi_name)
+    e = (roi.get("maps") or {}).pop(model_name, None)
+    if e:
+        map_sessions(session).pop(e.get("id"), None)
+
+
 def migrate_legacy(session: EELSSession) -> Optional[Dict[str, Any]]:
-    """Alte Sessions: die einzelne ROI-Karte (``roi_location``) als 'ROI 1'."""
-    if rois(session):
-        return None
+    """Alte Sessions: die einzelne ROI-Karte (``roi_session``/``roi_location``).
+
+    Vor den benannten ROIs: als „ROI 1" uebernehmen. Mit benannten ROIs (aber
+    nur einer Karte je Session): der ROI mit ``map_model`` zuordnen. In beiden
+    Faellen landet die Karte in den Pixelkarten je ROI x Modell.
+    """
+    legacy = getattr(session, "roi_session", None)
     loc = getattr(session, "roi_location", None)
-    if getattr(session, "roi_session", None) is None or not loc or len(loc) != 4:
+    if legacy is None or not loc or len(loc) != 4:
+        session.roi_session = None
+        session.roi_location = None
         return None
-    a, c, b, d = (int(v) for v in loc)   # (a,c,b,d), b/d exklusiv
-    roi = {"name": "ROI 1", "x0": a, "y0": c, "x1": b - 1, "y1": d - 1,
-           "color": PALETTE[0], "created": _now(), "results": {},
-           "legacy_map": True}
-    rois(session).append(roi)
+    roi = next((r for r in rois(session)
+                if r.get("map_model") or r.get("legacy_map")), None)
+    if roi is None:
+        a, c, b, d = (int(v) for v in loc)   # (a,c,b,d), b/d exklusiv
+        roi = {"name": unique_name(session, "ROI 1"), "x0": a, "y0": c,
+               "x1": b - 1, "y1": d - 1, "created": _now(), "results": {},
+               "color": next((p for p in PALETTE if p not in
+                              {r.get("color") for r in rois(session)}),
+                             PALETTE[0])}
+        rois(session).append(roi)
+    model_name = roi.pop("map_model", None) or LEGACY_MAP_MODEL
+    roi.pop("legacy_map", None)
+    store_map(session, roi["name"], model_name, legacy, loc, record=False)
+    session.roi_session = None      # erst nach erfolgreicher Uebernahme
+    session.roi_location = None
     return roi
 
 
@@ -181,6 +444,8 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
 
     roi = get(session, roi_name)
     x0, y0, x1, y1 = rect(roi)
+    m = mask_for(session, roi)
+    extra = {} if isinstance(m, str) else {"mask": m}
     comp, comp_std, hl, mdl, bg = q.fit_roi(
         session, x0, y0, x1, y1,
         elements=cfg["elements"], gos=cfg["gos"],
@@ -193,13 +458,14 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
         convergence_angle=cfg.get("convergence_angle"),
         collection_angle=cfg.get("collection_angle"),
         free_edge_onsets=cfg.get("free_edge_onsets"),
-        reference=cfg.get("reference"), with_background=True)
+        reference=cfg.get("reference"), with_background=True, **extra)
     check = None
     try:
         check = q.compare_roi_fit_with_map(
             comp, comp_std, q.roi_map_composition(
                 session, model_name, x0, y0, x1, y1,
-                exclude=cfg.get("exclude"), k_factors=cfg.get("k_factors")))
+                exclude=cfg.get("exclude"), k_factors=cfg.get("k_factors"),
+                mask=None if isinstance(m, str) else m))
     except Exception:  # noqa: BLE001 - Gegenprobe ist optional
         check = None
     fp, tpl = _settings_fingerprint(session, model_name)
@@ -214,7 +480,9 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
         "fingerprint": fp,
         "template": tpl,
         "time": _now(),
-        "n_pixels": n_pixels(roi),
+        "n_pixels": n_pixels(roi, session),
+        "selection": selection_text(session, roi),
+        "tl_window": roi.get("tl_window"),
         "map_check": ({"source": check["map"]["source"],
                        "at": check["map"]["at"],
                        "delta": check["delta"],
@@ -223,32 +491,138 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
     roi.setdefault("results", {})[model_name] = result
     session.record("roi_result", f"ROI '{roi['name']}' fitted with model "
                    f"'{model_name}'", roi=roi["name"], model=model_name,
-                   region=label(roi), at_percent=result["at"],
+                   region=label(roi), selection=result["selection"],
+                   at_percent=result["at"],
                    at_percent_sigma=result["sigma"], fingerprint=fp,
                    template=tpl, map_check=result["map_check"])
     return result, hl, mdl, bg
 
 
 # ----------------------------------------------------------------------
+# Netto-Kante (ELNES) je ROI x Modell
+# ----------------------------------------------------------------------
+# Unter dieser Pixelzahl warnt die Oberflaeche: Feinstruktur kaum vom Rauschen
+# zu trennen (Faustregel; massgeblich ist das S/N der Kante).
+MIN_PIXELS_ELNES = 9
+ELNES_WINDOW_EV = (0.0, 30.0)   # Fenster nach dem Onset fuer das S/N
+
+
+def elnes_snr(energy, net, data, onset: float, n_pix: int,
+              window=ELNES_WINDOW_EV) -> Optional[float]:
+    """Signal/Rauschen der Netto-Kante im Fenster nach dem Onset.
+
+    Annahme Zaehlstatistik (Poisson): Das ROI-Mittel ``data`` entspricht
+    ``n_pix``-fach summierten Counts; das Rauschen kommt aus ALLEN Counts im
+    Fenster (Kante + Untergrund). S/N = Summe(Netto)·√N / √Summe(Daten).
+    Bei nicht in Counts skalierten Daten nur als relativer Vergleich zwischen
+    ROIs brauchbar.
+    """
+    import numpy as np
+
+    e = np.asarray(energy, dtype=float)
+    lo, hi = onset + window[0], onset + window[1]
+    m = (e >= lo) & (e <= hi)
+    if m.sum() < 3:
+        return None
+    sig = float(np.nansum(np.asarray(net, dtype=float)[m]))
+    tot = float(np.nansum(np.clip(np.asarray(data, dtype=float)[m], 0, None)))
+    if tot <= 0 or n_pix <= 0:
+        return None
+    return sig * np.sqrt(n_pix) / np.sqrt(tot)
+
+
+def net_edge(session: EELSSession, roi_name: str, model_name: str,
+             cfg: Dict[str, Any], isolate: str,
+             net_method: str = "model") -> Dict[str, Any]:
+    """Netto-Kante von ``isolate`` im Mittelspektrum der ROI (immer gemittelt).
+
+    Rechnet IMMER auf dem Mittel aller Pixel der ROI (Rohdaten) - ein
+    Rueckfall auf ein Einzelpixel ist ausgeschlossen. Feinstruktur bleibt beim
+    Fit bewusst aus (sonst schluckt sie den gesuchten Peak, s. Pixel-Inspektor
+    frueher). Rueckgabe: Dict mit den Kurven (``energy``, ``net``, ``data``,
+    ``subtracted``, ``background`` als Arrays oder None), ``snr``,
+    ``n_pixels``, ``onset``, ``at``/``sigma`` des Fits.
+    """
+    import numpy as np
+
+    from . import quantification as q
+    from .edges import edge_positions
+
+    roi = get(session, roi_name)
+    x0, y0, x1, y1 = rect(roi)
+    m = mask_for(session, roi)
+    extra = {} if isinstance(m, str) else {"mask": m}
+    net, comp, comp_std, extras = q.roi_net_edge(
+        session, x0, y0, x1, y1, cfg["elements"], isolate,
+        net_method=net_method, gos=cfg["gos"],
+        fit_ranges=cfg.get("fit_ranges") or None, fine_structure=False,
+        use_low_loss=cfg.get("use_low_loss", True), exclude=cfg.get("exclude"),
+        k_factors=cfg.get("k_factors"), method=cfg.get("method", "smart"),
+        beam_energy=cfg.get("beam_energy"),
+        convergence_angle=cfg.get("convergence_angle"),
+        collection_angle=cfg.get("collection_angle"),
+        free_edge_onsets=cfg.get("free_edge_onsets"),
+        reference=cfg.get("reference"), with_background=True, **extra)
+    energy = np.asarray(net.axes_manager.signal_axes[0].axis, dtype=float)
+    onsets = edge_positions([isolate], only_major=True)
+    onset = float(onsets[0][0]) if onsets else float(energy[0])
+    npx = n_pixels(roi, session)
+
+    def arr(sig):
+        return None if sig is None else np.asarray(sig.data, dtype=float)
+
+    data = arr(extras.get("data"))
+    snr = (elnes_snr(energy, net.data, data, onset, npx)
+           if data is not None else None)
+    session.record("roi_elnes", f"Net {isolate} edge of ROI '{roi['name']}'",
+                   roi=roi["name"], model=model_name, region=label(roi),
+                   selection=selection_text(session, roi),
+                   pixels=npx, element=isolate, method=net_method,
+                   snr=None if snr is None else round(float(snr), 1))
+    return {
+        "roi": roi["name"], "model": model_name, "element": isolate,
+        "method": net_method, "color": roi.get("color"), "n_pixels": npx,
+        "energy": energy, "net": np.asarray(net.data, dtype=float),
+        "data": data, "subtracted": arr(extras.get("subtracted")),
+        "background": arr(extras.get("background")),
+        "onset": onset, "snr": snr,
+        "at": {k: float(v) for k, v in comp.items()},
+        "sigma": {k: float(v) for k, v in comp_std.items()},
+    }
+
+
+# ----------------------------------------------------------------------
 # Tabelle / Export
 # ----------------------------------------------------------------------
-def result_rows(session: EELSSession) -> Tuple[List[str], List[Dict[str, Any]]]:
+def result_rows(session: EELSSession, include_maps: bool = False
+                ) -> Tuple[List[str], List[Dict[str, Any]]]:
     """``(elemente, zeilen)`` fuer die Ergebnistabelle (ROI x Modell).
 
     Elemente in stabiler Reihenfolge (erstes Auftreten). Jede Zeile:
-    ``{"roi", "model", "model_exists", "result", "color"}``.
+    ``{"roi", "model", "model_exists", "result", "color", "map"}`` (``map``:
+    Eintrag der Pixelkarte oder None). ``include_maps``: auch Paare, die nur
+    eine Pixelkarte haben (``result`` dann ``{}``).
     """
     elements: List[str] = []
     rows: List[Dict[str, Any]] = []
     existing = set(session.model_names())
+    live = map_sessions(session)
     for roi in rois(session):
-        for model_name, res in (roi.get("results") or {}).items():
+        maps = {m: e for m, e in (roi.get("maps") or {}).items()
+                if e.get("id") in live}
+        results = roi.get("results") or {}
+        models = list(results)
+        if include_maps:
+            models += [m for m in maps if m not in results]
+        for model_name in models:
+            res = results.get(model_name) or {}
             for el in res.get("at", {}):
                 if el not in elements:
                     elements.append(el)
             rows.append({"roi": roi["name"], "model": model_name,
                          "model_exists": model_name in existing,
-                         "result": res, "color": roi.get("color")})
+                         "result": res, "color": roi.get("color"),
+                         "map": maps.get(model_name)})
     return elements, rows
 
 
@@ -257,7 +631,7 @@ def write_csv(session: EELSSession, path: str) -> int:
     import csv
 
     elements, rows = result_rows(session)
-    header = (["ROI", "Region", "Pixel", "Modell", "Daten"]
+    header = (["ROI", "Region", "Auswahl", "Pixel", "Modell", "Daten"]
               + [f"{el} at%" for el in elements]
               + [f"{el} sigma" for el in elements]
               + ["Karte Quelle"] + [f"{el} Karte-Fit" for el in elements]
@@ -270,7 +644,8 @@ def write_csv(session: EELSSession, path: str) -> int:
             roi = get(session, row["roi"])
             chk = res.get("map_check") or {}
             w.writerow(
-                [row["roi"], label(roi), n_pixels(roi), row["model"],
+                [row["roi"], label(roi), res.get("selection") or "",
+                 res.get("n_pixels", n_pixels(roi, session)), row["model"],
                  "Roh-Summe"]
                 + [_fmt(res.get("at", {}).get(el)) for el in elements]
                 + [_fmt(res.get("sigma", {}).get(el)) for el in elements]
