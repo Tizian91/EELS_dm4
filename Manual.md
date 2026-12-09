@@ -391,15 +391,33 @@ Fit-Signal).
 
 ## 5. Fit prüfen (empfohlen, schnell)
 
-Bevor du die ganze Karte rechnest (Minuten!), am aktuellen Pixel testen:
+Bevor du die ganze Karte rechnest (Minuten!), am aktuellen Pixel testen.
+„Aktuelles Pixel" ist das zuletzt im Pixel-Inspektor angeklickte.
 
+0. Optional, auch vor „Modell erstellen": **„Untergrund prüfen (aktuelles
+   Pixel)"** fittet nur ein Power-Law ins Untergrund-Fenster und **verändert
+   das Modell nicht**. Das Fenster ist im expliziten Modus der
+   Background-Bereich, sonst der Anfang des Fit-Bereichs bis 2 eV vor die erste
+   Kante. In der Vorschau siehst du:
+   - die Daten, das Fenster (orange) und den extrapolierten Untergrund
+     (gestrichelt)
+   - **Daten − Untergrund** (grün). Die Kurve muss vor der Kante **um 0**
+     liegen; danach zeigt sie die Kantenstufe.
+   - den Exponenten **r**, typisch ≈ 2–5. Liegt er außerhalb von 1,5–6, warnt
+     das Protokoll: Das Fenster ist zu kurz, zu nah an einer Kante, oder es
+     liegt eine Kante darin.
 1. Fit-Modus auf **„Nur aktuelles Pixel (Vorschau)"** stellen.
 2. **„Fit starten (Untergrund + Kanten)"**.
-3. **„Fit interaktiv anzeigen"** — öffnet HyperSpys Navigator:
-   - **Häkchen „Residuum"** an (Standard) → das grüne Residuum sollte über den
-     Kanten **flach um Null** liegen. Dann sitzt der Fit.
-   - **„Kanten zeigen (Untergrund abgezogen)"** stellt das Netto-Kantensignal
-     dar — die Kanten als klare Stufen.
+3. **„Fit interaktiv anzeigen"** öffnet HyperSpys Navigator. Bei gesetztem
+   **Häkchen „Residuum"** (Standard) sollte das grüne Residuum über den
+   Kanten **flach um Null** liegen. Dann sitzt der Fit.
+
+**„Kanten zeigen (Untergrund abgezogen)"** zeigt die **Summe über alle
+Pixel**: Netto-Kantensignal und Kanten-Modell, mit einem Power-Law auf dem
+Summenspektrum. Aussagekräftig ist das erst nach dem Fit der **ganzen Karte**.
+Sind nicht alle Pixel gefittet, warnt das Protokoll, weil ungefittete Pixel
+nur Startwerte beitragen. Für ein einzelnes Pixel nutzt du „Untergrund prüfen"
+bzw. „Fit interaktiv anzeigen".
 
 Passt es nicht, die Bereiche anpassen und Schritt 4c–5 wiederholen.
 
@@ -878,6 +896,22 @@ Das Fenster wirkt überall dort, wo die ROI gemittelt wird:
 **Pixelkarten** werden weiterhin über das ganze Rechteck gefittet. Pixel
 außerhalb des Fensters werden nur ausgeblendet und nicht mitgemittelt, auch
 im Übersichtsbild-Overlay.
+
+**Fit-Signal (Roh/PCA):** Alle Fits im ROI-Reiter (Mittelspektrum, Pixelkarte,
+ELNES) verwenden das **Fit-Signal des gewählten Modells** (Quantifizierung →
+„Fit-Signal"). Ein PCA-Modell wird also auf dem Mittel der PCA-entrauschten
+Spektren bzw. pixelweise auf den PCA-Daten gefittet. In der Tabelle steht dann
+„· PCA" hinter dem Modellnamen, in der CSV „PCA-Mittel" statt „Roh-Mittel",
+in der ELNES-Legende ebenfalls „· PCA". Die Karten-Gegenprobe meldet
+„≠ Einstellungen", wenn Karte und Mittelspektrum auf verschiedenen Signalen
+gefittet wurden.
+
+**Modellkurve in der Mittel-Vorschau des ROI-Reiters:** Ist das Modell auf der
+ganzen Karte gefittet, stammt die Kurve aus diesem Karten-Fit („Karten-Modell
+(Mittel)"). Fehlt der Karten-Fit im ROI-Bereich, gibt es aber eine
+**Pixelkarte** für ROI × Modell, wird deren Modell gemittelt („ROI-Pixelkarte
+(Mittel)"). Nach „Pixelkarte fitten" erscheint die Kurve daher sofort, auch
+ohne Quantifizierung der Gesamtkarte.
 
 In der Ergebnistabelle (CSV, Bericht) steht die verwendete Auswahl mit. Ein
 neues Fenster ändert alte Ergebnisse **nicht**: Zum Aktualisieren neu fitten.

@@ -404,6 +404,29 @@ class TestGuiBuild(unittest.TestCase):
         dlg.close()
         self.assertFalse(self.win.inspect_tab.chk_bg.isChecked())  # Standard aus
 
+    def test_roi_tab_lists_models_created_after_load(self):
+        # Modelle, die NACH dem Laden entstehen (Vorlage / 'Modell erstellen'),
+        # muessen beim Wechsel in den ROI-Reiter in der Auswahl stehen - auch
+        # ohne Karten-Fit.
+        win = self.win
+        sess = win.roi_tab.session   # andere Tests tauschen win.session
+        before = list(sess.model_names())
+        for name in ("MoS", "MoS-PCA"):
+            if name not in sess.model_names():
+                sess.add_model(name)
+        try:
+            win.tabs.setCurrentWidget(win.quant_tab)
+            win.tabs.setCurrentWidget(win.roi_tab)
+            items = [win.roi_tab.cfg_model_combo.itemText(i)
+                     for i in range(win.roi_tab.cfg_model_combo.count())]
+            self.assertIn("MoS", items)
+            self.assertIn("MoS-PCA", items)
+        finally:
+            for name in list(sess.model_names()):
+                if name not in before:
+                    sess._models.pop(name, None)
+            win.tabs.setCurrentWidget(win.quant_tab)
+
     def test_inspector_roi_view_is_display_only(self):
         # Inspektor: kein eigenes ROI-Rechteck, kein ROI-Fit, kein ELNES mehr;
         # benannte ROIs nur als Kaesten + Ansicht „ROI: <name>“ (Mittel).

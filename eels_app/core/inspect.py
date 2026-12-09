@@ -285,6 +285,34 @@ def _roi_mean_curve(session: EELSSession, x0, y0, x1, y1,
     return curve
 
 
+def roi_map_mean_model(session: EELSSession, roi_name: str,
+                       model_name: Optional[str], mask=None,
+                       info: Optional[dict] = None) -> Optional[Any]:
+    """Mittlere Modellkurve aus der PIXELKARTE einer ROI (``fit_roi_maps``).
+
+    Ersatz fuer :func:`roi_mean_model`, wenn das Vollkarten-Modell im
+    ROI-Bereich nicht gefittet ist, fuer ROI x Modell aber eine Pixelkarte
+    existiert. ``mask`` (volles Gitter) wird auf den Kartenausschnitt
+    zugeschnitten. ``None``, wenn keine Pixelkarte vorliegt."""
+    from . import rois as roimod
+    info = info if info is not None else {}
+    if not roi_name or not model_name:
+        return None
+    map_sess, loc = roimod.get_map(session, roi_name, model_name)
+    if map_sess is None or getattr(map_sess, "model", None) is None:
+        return None
+    a, c, b, d = (int(v) for v in loc)
+    sub = None
+    if mask is not None:
+        m = np.asarray(mask, dtype=bool)
+        if m.ndim == 2 and m.shape[0] >= d and m.shape[1] >= b:
+            sub = m[c:d, a:b]
+    return _roi_mean_curve(map_sess, 0, 0, b - a - 1, d - c - 1, None,
+                           lambda mm: mm._model2plot(mm.axes_manager),
+                           "Modell (ROI-Pixelkarte, Mittel)", mask=sub,
+                           info=info)
+
+
 def missing_curve_text(info: dict, what: str = "Modellkurve") -> str:
     """Verstaendliche Begruendung, warum keine gemittelte Kurve entstand."""
     reason = (info or {}).get("reason")
@@ -294,7 +322,8 @@ def missing_curve_text(info: dict, what: str = "Modellkurve") -> str:
     if reason == "not_fitted":
         return (f"Keine {what}: Keines der {info.get('n_pixels', 0)} Pixel der "
                 "ROI ist im Karten-Fit als gefittet markiert (chisq fehlt/NaN) "
-                "- Modell im Quantifizierungs-Reiter als Karte fitten.")
+                "- Modell im Quantifizierungs-Reiter als Karte fitten oder "
+                "für ROI x Modell eine Pixelkarte fitten.")
     if reason == "error":
         return (f"Keine {what}: Die Auswertung des Modells ist an "
                 f"{info.get('n_fitted', 0)} gefitteten Pixeln fehlgeschlagen "

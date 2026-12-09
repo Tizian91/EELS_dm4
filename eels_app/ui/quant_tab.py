@@ -336,15 +336,17 @@ class QuantTab(QWidget):
         self.lbl_estimate = QLabel("")
         self.lbl_estimate.setWordWrap(True)
         f4.addWidget(self.lbl_estimate)
-        btn_bg = QPushButton("Untergrund am aktuellen Pixel fitten (Vorschau)")
-        btn_bg.setToolTip("Fittet NUR den PowerLaw-Untergrund im Vorkanten-"
-                          "Bereich, nur am aktuellen Pixel - schnell, zum "
-                          "Pruefen. Expliziter Modus: genau im eingetragenen "
-                          "Background-Bereich (wie der explizite Fit); sonst "
-                          "vom Fit-Bereich-Anfang bis kurz vor die erste Kante.\n"
-                          "Die Kanten bleiben ungefittet (Startwerte) - die "
-                          "ganze Karte wird ueber 'Fit starten' mitsamt "
-                          "Untergrund gerechnet.")
+        btn_bg = QPushButton("Untergrund prüfen (aktuelles Pixel)")
+        btn_bg.setToolTip(
+            "Power-Law-Untergrund am aktuellen Pixel prüfen - OHNE das Modell "
+            "zu verändern (auch vor 'Modell erstellen' möglich).\n"
+            "Fenster: expliziter Modus = eingetragener Background-Bereich; "
+            "sonst Anfang des Fit-Bereichs bis 2 eV vor die erste Kante.\n"
+            "Zeigt Daten, Fenster, extrapolierten Untergrund (gestrichelt) und "
+            "Daten − Untergrund; vor der Kante sollte die Differenz um 0 "
+            "liegen. Exponent r typisch ≈ 2–5.\n"
+            "Aktuelles Pixel = zuletzt im Pixel-Inspektor angeklickt bzw. das "
+            "der Einzelpixel-Vorschau.")
         btn_bg.clicked.connect(self._fit_background)
         f4.addWidget(btn_bg)
         fitrow = QHBoxLayout()
@@ -384,8 +386,13 @@ class QuantTab(QWidget):
         btn_plot.clicked.connect(self._open_interactive_plot)
         f4.addWidget(btn_plot)
         btn_edges = QPushButton("Kanten zeigen (Untergrund abgezogen)")
-        btn_edges.setToolTip("Zieht den PowerLaw-Untergrund ab und zeigt nur das "
-                             "Netto-Kantensignal + Kanten-Modell (summiert).")
+        btn_edges.setToolTip(
+            "SUMME über ALLE Pixel: ein Power-Law auf das Summenspektrum, "
+            "abgezogen von Summen-Daten und summiertem Modell → Netto-"
+            "Kantensignal + Kanten-Modell.\nSinnvoll nach dem Fit der GANZEN "
+            "Karte - ungefittete Pixel tragen nur Startwerte bei.\nFür ein "
+            "einzelnes Pixel: 'Untergrund prüfen' bzw. 'Fit interaktiv "
+            "anzeigen'.")
         btn_edges.clicked.connect(self._show_edges)
         f4.addWidget(btn_edges)
         prow = QHBoxLayout()
@@ -918,33 +925,78 @@ class QuantTab(QWidget):
                   if lbl.startswith("HL") or lbl.startswith("Modell")]
         return ("pixel", (col, row, wanted))
 
-    def _fit_background(self) -> None:
-        if self.session.model is None:
-            self._warn("Bitte zuerst ein Modell erstellen.")
-            return
+    def _current_pixel(self):
+        """(Spalte, Zeile) des aktuellen Pixels (Modell bzw. High-Loss)."""
+        src = self.session.model if self.session.model is not None \
+            else self.session.signal_hl
+        idx = tuple(int(i) for i in src.axes_manager.indices) or (0,)
+        return idx[0], (idx[1] if len(idx) > 1 else 0)
 
-        # Expliziter Modus: GENAU das eingetragene Background-Fenster nutzen
-        # (wie der explizite Fit), sonst waehlt exspy das Vorkantenfenster.
+    def _fit_background(self) -> None:
+        """Untergrund am aktuellen Pixel pruefen (Modell bleibt unveraendert)."""
+        if not self.session.has_hl:
+            self._warn("Kein High-Loss-Signal geladen.")
+            return
         bg_range = None
+        fit_start = None
         if self._is_explicit():
             bg = qt.parse_ranges(self.bg_range.text())
             if not bg:
                 self._warn("Bitte einen Background-Bereich angeben.")
                 return
             bg_range = bg[0]
-        where = (f"im Fenster {qt.format_ranges([bg_range])} eV"
-                 if bg_range else "im exspy-Vorkantenfenster")
+        else:
+            fr = qt.parse_ranges(self.fit_ranges.text())
+            fit_start = min(a for a, _ in fr) if fr else None
+        col, row = self._current_pixel()
+        elements = self.current_elements()
 
-        # Immer nur am aktuellen Pixel - schnell, zum Pruefen.
         def fn():
-            qt.fit_background(self.session, whole_map=False, bg_range=bg_range)
-            return None
+            return qt.background_check(self.session, col, row,
+                                       bg_range=bg_range, fit_start=fit_start,
+                                       elements=elements)
 
-        def on_done(_):
-            self.log(f"Untergrund am aktuellen Pixel gefittet ({where}). "
-                     "Tipp: 'Fit interaktiv anzeigen' zur Beurteilung.")
+        def on_done(res):
+            self._show_background_check(res)
 
-        self.run_async(fn, on_done, "Fitte Untergrund (aktuelles Pixel) ...")
+        self.run_async(fn, on_done, "Prüfe Untergrund (aktuelles Pixel) ...")
+
+    def _show_background_check(self, res: dict) -> None:
+        e, lo_hi = res["energy"], res["window"]
+        lo, hi = lo_hi
+        bg = res["background"]
+        tag = (" (PCA)" if getattr(self.session.model, "signal", None) is not None
+               and self.session.model.signal is self.session.signal_hl_pca
+               else "")
+        c = self.canvas_preview
+        c.plot_xy_multi(
+            [(e, res["data"], f"Daten{tag} Px({res['col']},{res['row']})"),
+             (e, bg, f"Untergrund (Power-Law, r = {res['r']:.2f})"),
+             (e, res["net"], "Daten − Untergrund")],
+            xlabel="Energy loss (eV)", ylabel="Intensität (a.u.)", markers=False)
+        lines = c.ax.get_lines()
+        if len(lines) >= 3:
+            lines[1].set_linestyle("--")
+            lines[2].set_color("tab:green")
+        spec = c.current_spec()
+        if spec is not None:
+            spec["linestyles"] = ["-", "--", "-"]
+        c.ax.axvspan(lo, hi, color="tab:orange", alpha=0.15,
+                     label="Untergrund-Fenster")
+        c.ax.axhline(0, color="0.6", lw=0.6)
+        c.ax.legend(fontsize=7)
+        right = (res["first_onset"] or hi) + 120.0
+        c.ax.set_xlim(lo - 15.0, min(float(e.max()), right))
+        self._apply_edges()
+        c.autoscale_y_visible()
+        c.canvas.draw_idle()
+        self.plot_tabs.setCurrentWidget(c)
+        msg = (f"Untergrund geprüft an Px({res['col']},{res['row']}): Fenster "
+               f"{lo:g}–{hi:g} eV ({res['n_window']} Kanäle), r = {res['r']:.2f}.")
+        if not 1.5 <= res["r"] <= 6.0:
+            msg += (" ⚠ Ungewöhnlicher Exponent - Fenster prüfen (zu nah an "
+                    "einer Kante, zu kurz, oder Kante im Fenster?).")
+        self.log(msg + " Modell unverändert.")
 
     def _show_edges(self) -> None:
         if self.session.model is None:
@@ -952,9 +1004,16 @@ class QuantTab(QWidget):
             return
 
         def fn():
-            return qt.background_subtracted_summed(self.session)
+            return (qt.background_subtracted_summed(self.session),
+                    qt.fitted_pixel_fraction(self.session.model))
 
-        def on_done(result):
+        def on_done(out):
+            result, frac = out
+            if frac is not None and frac < 0.999:
+                self.log(f"⚠ 'Kanten zeigen' summiert über alle Pixel, aber nur "
+                         f"{100 * frac:.0f} % sind gefittet - die Kanten-"
+                         "Modellkurve ist dadurch verfälscht. Erst die ganze "
+                         "Karte fitten.")
             net_data, edges_model = result
             self.canvas_preview.plot_compare(
                 [(net_data, "Daten - Untergrund"), (edges_model, "Kanten-Modell")])
@@ -1545,6 +1604,8 @@ class QuantTab(QWidget):
             "collection_angle": self.coll.value() or None,
             "free_edge_onsets": self._onset_delta(),
             "reference": self._mlls_reference(),
+            "source": ("pca" if self.fit_source.currentIndex() == 1
+                       and self.session.has_hl_pca() else "raw"),
         }
 
     # ------------------------------------------------------------------

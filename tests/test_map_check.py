@@ -161,3 +161,188 @@ class TestMeanCurveDiagnosis(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBackgroundCheck(unittest.TestCase):
+    def _sess(self):
+        import hyperspy.api as hs
+        e = np.arange(120.0, 260.0, 0.5)
+        y = 1e8 * e ** -3.0 + np.where(e >= 165.0, 3.0, 0.0)
+        data = np.tile(y, (3, 4, 1))
+        data[1, 2] *= 2.0                              # anderes Pixel
+        s = hs.signals.Signal1D(data)
+        s.set_signal_type("EELS")
+        ax = s.axes_manager[-1]
+        ax.offset, ax.scale, ax.units = 120.0, 0.5, "eV"
+        sess = EELSSession("bg")
+        sess.signal_hl = s
+        return sess
+
+    def test_recovers_exponent_without_model(self):
+        sess = self._sess()
+        with mock.patch("eels_app.core.edges.edge_positions",
+                        return_value=[(165.0, "S-L3")]):
+            res = q.background_check(sess, 2, 1, fit_start=125.0,
+                                     elements=["S"])
+        self.assertAlmostEqual(res["r"], 3.0, places=4)
+        self.assertEqual(res["window"], (125.0, 163.0))
+        self.assertEqual((res["col"], res["row"]), (2, 1))
+        e = res["energy"]
+        pre = (e >= 125) & (e < 163)
+        np.testing.assert_allclose(res["net"][pre], 0.0, atol=1e-6)
+        self.assertAlmostEqual(float(res["net"][e >= 170][0]), 6.0, places=3)
+        self.assertTrue(np.isnan(res["background"][e < 125]).all())
+
+    def test_explicit_window_and_errors(self):
+        sess = self._sess()
+        res = q.background_check(sess, 0, 0, bg_range=[150.0, 130.0])
+        self.assertEqual(res["window"], (130.0, 150.0))
+        with self.assertRaises(ValueError):
+            q.background_check(sess, 0, 0, bg_range=[130.0, 131.0])
+        with mock.patch("eels_app.core.edges.edge_positions", return_value=[]):
+            with self.assertRaises(ValueError):
+                q.background_check(sess, 0, 0, elements=["S"])
+
+    def test_quant_tab_shows_check(self):
+        app = _base.qapp()  # Referenz halten
+        from eels_app.ui.main_window import MainWindow
+        win = MainWindow()
+        tab = win.quant_tab
+        sess = self._sess()
+        with mock.patch("eels_app.core.edges.edge_positions",
+                        return_value=[(165.0, "S-L3")]):
+            res = q.background_check(sess, 2, 1, elements=["S"])
+        logs = []
+        tab.log = logs.append
+        tab._show_background_check(res)
+        labels = [l.get_label() for l in tab.canvas_preview.ax.get_lines()]
+        self.assertTrue(labels[0].startswith("Daten Px(2,1)"))
+        self.assertIn("r = 3.00", labels[1])
+        self.assertEqual(labels[2], "Daten − Untergrund")
+        self.assertIn("Modell unverändert", logs[-1])
+        self.assertNotIn("⚠", logs[-1])
+        win.close()
+
+
+class TestRoiMapMeanCurve(unittest.TestCase):
+    """ROI-Mittel-Vorschau: Modellkurve aus der Pixelkarte, wenn die Vollkarte
+    im ROI nicht gefittet ist (z. B. nur 'Pixelkarte fitten' gemacht)."""
+
+    def _session(self):
+        import hyperspy.api as hs
+        e = np.arange(130.0, 330.0, 1.0)
+        bg = 4e8 * e ** -3.0
+        data = np.random.default_rng(1).poisson(
+            np.broadcast_to(bg, (4, 5, e.size))).astype(float)
+        s = hs.signals.Signal1D(data)
+        s.set_signal_type("EELS")
+        ax = s.axes_manager[-1]
+        ax.offset, ax.scale, ax.units = 130.0, 1.0, "eV"
+        s.set_microscope_parameters(beam_energy=200, convergence_angle=10,
+                                    collection_angle=20)
+        sess = EELSSession("map")
+        sess.signal_hl = s
+        sess.add_model("M1")
+        return sess
+
+    def test_curve_from_pixel_map_and_mask(self):
+        s = self._session()
+        rois.add(s, "duenn", 1, 0, 3, 1)
+        roi, loc = q.fit_roi_maps(s, 1, 0, 3, 1, ["S"], gos="dft",
+                                  fit_ranges=[[140.0, 320.0]],
+                                  use_low_loss=False, method="fast")
+        rois.store_map(s, "duenn", "M1", roi, loc, record=False)
+        self.assertIsNone(insp.roi_mean_model(s, 1, 0, 3, 1, model_name="M1"))
+        info = {}
+        curve = insp.roi_map_mean_model(s, "duenn", "M1", info=info)
+        self.assertIsNotNone(curve)
+        self.assertEqual(info["n_used"], 6)
+        axis = curve.axes_manager.signal_axes[0].axis
+        pre = (axis >= 145.0) & (axis <= 160.0)
+        mean = q.roi_mean_spectrum(s.signal_hl, 1, 0, 3, 1)
+        ratio = np.nanmean(curve.data[pre]) / np.nanmean(mean.data[pre])
+        self.assertAlmostEqual(ratio, 1.0, delta=0.2)
+        m = np.zeros((4, 5), bool)          # volles Gitter (ny, nx)
+        m[0, 1:3] = True
+        info = {}
+        self.assertIsNotNone(insp.roi_map_mean_model(s, "duenn", "M1", mask=m,
+                                                     info=info))
+        self.assertEqual(info["n_used"], 2)
+        self.assertIsNone(insp.roi_map_mean_model(s, "duenn", "anderes"))
+
+
+class TestRoiFitSource(unittest.TestCase):
+    """ROI-Fits folgen dem Fit-Signal (Roh/PCA) des Modells."""
+
+    def test_config_carries_source(self):
+        s = _session()
+        mi = s.get_model_instance("MoS")
+        self.assertEqual(q.config_from_model_instance(mi)["source"], "raw")
+        mi.source_signal = "pca"
+        self.assertEqual(q.config_from_model_instance(mi)["source"], "pca")
+        mi.source_signal = "raw"
+        mi.quant_params["source_signal"] = "pca"   # nur in den Parametern
+        self.assertEqual(q.model_source(mi), "raw")
+        mi.source_signal = None
+        self.assertEqual(q.model_source(mi), "pca")
+
+    def test_source_is_a_compared_setting(self):
+        a = q.fit_settings_canonical({"elements": ["S"], "source": "pca"})
+        b = q.fit_settings_canonical({"elements": ["S"]})
+        self.assertIn("Fit-Signal (Roh/PCA)", q.fit_settings_differences(a, b))
+
+    def test_fit_signal_selects_pca(self):
+        s = _session()
+        self.assertIs(q.fit_signal(s, "raw"), s.signal_hl)
+        with self.assertRaises(ValueError):
+            q.fit_signal(s, "pca")
+        s.signal_hl_pca = s.signal_hl.deepcopy()
+        s.signal_hl_pca.data[:] = 7.0
+        self.assertIs(q.fit_signal(s, "pca"), s.signal_hl_pca)
+
+    def test_roi_fits_use_pca_signal(self):
+        s = _session()
+        s.signal_hl_pca = s.signal_hl.deepcopy()
+        s.signal_hl_pca.data[:] = 7.0
+        seen = []
+
+        def fake_mean(sig, *a, **k):
+            seen.append(float(np.asarray(sig.data).ravel()[0]))
+            raise RuntimeError("stop")
+
+        with mock.patch.object(q, "roi_mean_spectrum", fake_mean):
+            for src in ("raw", "pca"):
+                with self.assertRaises(RuntimeError):
+                    q.fit_roi(s, 0, 0, 2, 2, ["S"], source=src)
+        self.assertNotEqual(seen[0], 7.0)
+        self.assertEqual(seen[1], 7.0)
+
+        captured = []
+        real = q._roi_slice
+
+        def spy(sig, *a):
+            captured.append(float(np.asarray(sig.data).ravel()[0]))
+            raise RuntimeError("stop")
+
+        with mock.patch.object(q, "_roi_slice", spy):
+            with self.assertRaises(RuntimeError):
+                q.fit_roi_maps(s, 0, 0, 2, 2, ["S"], source="pca")
+        self.assertEqual(captured, [7.0])
+        self.assertIs(q._roi_slice, real)
+
+    def test_rois_fit_spectrum_passes_source(self):
+        s = _session()
+        rois.add(s, "A", 0, 0, 2, 2)
+        got = {}
+
+        def fake_fit_roi(*a, **k):
+            got.update(k)
+            raise RuntimeError("stop")
+
+        with mock.patch.object(q, "fit_roi", fake_fit_roi):
+            with self.assertRaises(RuntimeError):
+                rois.fit_spectrum(s, "A", "MoS",
+                                  dict(q.config_from_model_instance(
+                                      s.get_model_instance("MoS")),
+                                      source="pca"))
+        self.assertEqual(got.get("source"), "pca")

@@ -185,6 +185,9 @@ class MainWindow(QMainWindow):
             self.reference_tab._show()
         if self.tabs.widget(index) is self.roi_tab and not self.busy:
             self.roi_tab.refresh_navigator()
+            # Modelle koennen seit dem Laden neu entstanden sein (Vorlage,
+            # 'Modell erstellen', Umbenennen) -> Auswahl + Tabelle angleichen.
+            self.roi_tab.refresh_models()
         if self.tabs.widget(index) is self.combine_tab:
             self.combine_tab._refresh_model_combos()
         self._update_view_menu()

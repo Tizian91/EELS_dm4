@@ -401,6 +401,33 @@ def _explicit_fitter(model: Any, bg: List[float], edges: List[List[float]]):
     return fit_one
 
 
+def fit_signal(session: EELSSession, source: Optional[str] = "raw"):
+    """HL-Signal fuer einen Fit: ``"pca"`` -> entrauschtes ``signal_hl_pca``
+    (mit den Mikroskop-Metadaten des Rohsignals), sonst ``signal_hl``."""
+    if source != "pca":
+        return session.signal_hl
+    if session.signal_hl_pca is None:
+        raise ValueError(
+            "Modell fittet auf PCA-Daten, aber kein PCA-Signal vorhanden - "
+            "erst in der Vorverarbeitung 'PCA-Zerlegung' + 'Rekonstruieren'.")
+    hl = session.signal_hl_pca
+    try:
+        ai = session.signal_hl.metadata.get_item("Acquisition_instrument")
+        if ai is not None:
+            hl.metadata.set_item("Acquisition_instrument", ai.as_dictionary())
+    except Exception:  # noqa: BLE001
+        pass
+    return hl
+
+
+def model_source(mi: Any) -> str:
+    """Fit-Signal eines Modells: ``"pca"`` oder ``"raw"``."""
+    src = getattr(mi, "source_signal", None)
+    if src not in ("pca", "raw"):
+        src = (getattr(mi, "quant_params", None) or {}).get("source_signal")
+    return "pca" if src == "pca" else "raw"
+
+
 def config_from_model_instance(mi: Any) -> Dict[str, Any]:
     """Fit-Einstellungen (Format wie ``QuantTab.quant_config``) aus den
     gespeicherten Parametern einer ModelInstance."""
@@ -434,6 +461,7 @@ def config_from_model_instance(mi: Any) -> Dict[str, Any]:
         "free_edge_onsets": p.get("free_edge_onsets"),
         "reference": (getattr(mi, "mlls_reference", None)
                       if p.get("mlls") else None),
+        "source": model_source(mi),
     }
 
 
@@ -446,6 +474,7 @@ FIT_SETTING_LABELS = {
     "convergence_angle": "Konvergenzwinkel",
     "collection_angle": "Kollektionswinkel",
     "free_edge_onsets": "Kantenenergien kalibrieren", "mlls": "MLLS-Referenz",
+    "source": "Fit-Signal (Roh/PCA)",
 }
 
 
@@ -475,6 +504,7 @@ def fit_settings_canonical(cfg: Dict[str, Any]) -> Dict[str, Any]:
             ref_name = "Referenz"
     return {
         "elements": sorted(cfg.get("elements") or []),
+        "source": "pca" if cfg.get("source") == "pca" else "raw",
         "exclude": sorted(cfg.get("exclude") or []),
         "gos": str(cfg.get("gos") or "dft").lower(),
         "fit_ranges": sorted(rng(cfg.get("fit_ranges"))),
@@ -1122,8 +1152,12 @@ def fit_roi_maps(session: EELSSession, x0, y0, x1, y1, elements: List[str],
                  collection_angle: Optional[float] = None,
                  free_edge_onsets: Optional[float] = None,
                  progress_cb: Optional[Any] = None,
-                 reference: Any = None, explicit: Any = None):
+                 reference: Any = None, explicit: Any = None,
+                 source: Optional[str] = "raw"):
     """Fittet NUR ein ROI-Rechteck pixelweise (eigenes Modell auf dem Ausschnitt).
+
+    ``source="pca"``: auf dem PCA-entrauschten Signal (wie ein PCA-Modell auf
+    der ganzen Karte), sonst Rohdaten.
 
     ``explicit=(bg_range, edge_ranges)``: Zwei-Schritt-Fit je Pixel wie
     :func:`fit_explicit` (expliziter Bereichsmodus des Modells).
@@ -1145,7 +1179,7 @@ def fit_roi_maps(session: EELSSession, x0, y0, x1, y1, elements: List[str],
     from . import mlls
     if reference is not None:
         mlls.prepare_session(session, reference)   # Kreuzfaltung (einmalig)
-    hl, loc = _roi_slice(session.signal_hl, x0, y0, x1, y1)
+    hl, loc = _roi_slice(fit_signal(session, source), x0, y0, x1, y1)
     hl = hl.deepcopy()
     ll = None
     if use_low_loss and session.has_ll:
@@ -1232,11 +1266,13 @@ def fit_roi_maps(session: EELSSession, x0, y0, x1, y1, elements: List[str],
         roi._ensure_active_model().mlls_reference = reference
     session.add_log(
         f"ROI-Karte gefittet: {total} Pixel bei [{loc[0]},{loc[1]}]-"
-        f"[{loc[2]},{loc[3]}] (Feinstruktur={'an' if fine_structure else 'aus'}).")
+        f"[{loc[2]},{loc[3]}] (Feinstruktur={'an' if fine_structure else 'aus'}, "
+        f"Signal={'PCA' if source == 'pca' else 'Roh'}).")
     session.record(
         "roi_map_fit", f"Pixel-wise fit of a sub-region ({total} spectra)",
         region=f"x {loc[0]}-{loc[2] - 1}, y {loc[1]}-{loc[3] - 1}",
         elements=list(elements), gos=gos,
+        data_source="PCA-denoised" if source == "pca" else "raw",
         fit_ranges_eV=fit_ranges or "full range",
         fine_structure=bool(fine_structure),
         low_loss_convolution=ll is not None,
@@ -1292,7 +1328,8 @@ def fit_roi(session: EELSSession, x0, y0, x1, y1, elements: List[str],
             free_edge_onsets: Optional[float] = None,
             reference: Any = None,
             with_background: bool = False,
-            mask: Any = "roi", explicit: Any = None):
+            mask: Any = "roi", explicit: Any = None,
+            source: Optional[str] = "raw"):
     """Fittet das ueber ein ROI gemittelte HL-Spektrum und liefert die at%.
 
     ``mask``: ``"roi"`` (Standard) = Rechteck x0..y1; sonst Bool-Maske ueber
@@ -1312,17 +1349,19 @@ def fit_roi(session: EELSSession, x0, y0, x1, y1, elements: List[str],
         fine_structure=fine_structure, use_low_loss=use_low_loss, method=method,
         beam_energy=beam_energy, convergence_angle=convergence_angle,
         collection_angle=collection_angle, free_edge_onsets=free_edge_onsets,
-        reference=reference, mask=mask, explicit=explicit)
+        reference=reference, mask=mask, explicit=explicit, source=source)
     comp, comp_std = model_composition(model, exclude=exclude, k_factors=k_factors)
     model_sig = _model_as_signal(model)
     model_sig.metadata.General.title = "Modell (ROI)"
     session.add_log(
-        f"ROI-Fit ([{int(x0)},{int(y0)}]-[{int(x1)},{int(y1)}]): "
+        f"ROI-Fit ([{int(x0)},{int(y0)}]-[{int(x1)},{int(y1)}]"
+        f"{', PCA' if source == 'pca' else ''}): "
         + ", ".join(f"{el}={v:.1f}±{comp_std.get(el, 0):.1f}"
                     for el, v in comp.items()))
     session.record(
         "roi_fit", "Fit of the region-averaged spectrum",
         region=_region_label(x0, y0, x1, y1), elements=list(elements),
+        data_source="PCA-denoised" if source == "pca" else "raw",
         gos=gos, fit_ranges_eV=fit_ranges or "full range",
         fine_structure=bool(fine_structure),
         low_loss_convolution=bool(use_low_loss and session.has_ll),
@@ -1436,8 +1475,11 @@ def _fit_roi_model(session: EELSSession, x0, y0, x1, y1, elements: List[str],
                    collection_angle: Optional[float] = None,
                    free_edge_onsets: Optional[float] = None,
                    reference: Any = None, mask: Any = "roi",
-                   explicit: Any = None):
+                   explicit: Any = None, source: Optional[str] = "raw"):
     """Baut + fittet ein Modell auf dem ROI-Mittelspektrum -> ``(model, hl_mean)``.
+
+    ``source="pca"``: Mittel des PCA-entrauschten Signals (wie der Karten-Fit
+    eines PCA-Modells), sonst Rohdaten.
 
     ``explicit=(bg_range, edge_ranges)``: Zwei-Schritt-Fit wie der Karten-Fit
     im expliziten Bereichsmodus (sonst ein Fit ueber ``fit_ranges``).
@@ -1453,12 +1495,13 @@ def _fit_roi_model(session: EELSSession, x0, y0, x1, y1, elements: List[str],
     from . import mlls
     if reference is not None:
         mlls.prepare_session(session, reference)   # Kreuzfaltung (einmalig)
+    src_hl = fit_signal(session, source)
     if isinstance(mask, str) and mask == "roi":
-        hl = roi_mean_spectrum(session.signal_hl, x0, y0, x1, y1)
+        hl = roi_mean_spectrum(src_hl, x0, y0, x1, y1)
         ll = (roi_mean_spectrum(session.signal_ll, x0, y0, x1, y1)
               if use_low_loss and session.has_ll else None)
     else:
-        hl = masked_mean_spectrum(session.signal_hl, mask)
+        hl = masked_mean_spectrum(src_hl, mask)
         ll = (masked_mean_spectrum(session.signal_ll, mask)
               if use_low_loss and session.has_ll else None)
     mlls.check_low_loss(reference, ll)
@@ -1572,6 +1615,77 @@ def _powerlaw_background(axis: np.ndarray, y: np.ndarray,
     pos = axis > 0
     bg[pos] = np.exp(ln_a) * np.power(axis[pos], r)
     return bg
+
+
+def background_check(session: EELSSession, col: int, row: int,
+                     bg_range: Optional[List[float]] = None,
+                     fit_start: Optional[float] = None,
+                     elements: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Untergrund-Pruefung an EINEM Pixel - aendert das Modell NICHT.
+
+    Fittet ``A·E^-r`` (log-log) im Fenster: ``bg_range`` (expliziter Modus)
+    oder ``fit_start`` (Anfang des Fitbereichs, sonst Achsenanfang) bis 2 eV
+    vor der ersten Kante. Die erste Kante kommt aus dem Modell, sonst aus
+    ``elements`` (Kanten-Datenbank). Daten = Signal des aktiven Modells (roh
+    oder PCA), sonst das rohe High-Loss.
+
+    Rueckgabe: ``energy``, ``data``, ``background`` (ab Fensteranfang, davor
+    NaN), ``net`` (Daten − Untergrund), ``window``, ``r``, ``n_window``,
+    ``first_onset``, ``col``, ``row``.
+    """
+    sig = _display_data_signal(session)
+    if sig is None:
+        raise ValueError("Kein High-Loss-Signal geladen.")
+    axis = np.asarray(sig.axes_manager.signal_axes[0].axis, dtype=float)
+    nav = sig.axes_manager.navigation_dimension
+    data = np.asarray(sig.data, dtype=float)
+    if nav >= 2:
+        y = data[int(row), int(col)]
+    elif nav == 1:
+        y = data[int(col)]
+    else:
+        y = data
+    first_onset = None
+    if bg_range:
+        lo, hi = sorted(float(v) for v in bg_range)
+    else:
+        onsets = []
+        model = getattr(session, "model", None)
+        if model is not None:
+            onsets = [float(e.onset_energy.value) for e in _edge_components(model)]
+        if not onsets and elements:
+            from .edges import edge_positions
+            onsets = [e for e, _ in edge_positions(
+                list(elements), only_major=True,
+                e_range=(float(axis.min()), float(axis.max())))]
+        start = float(fit_start) if fit_start is not None else float(axis.min())
+        onsets = [o for o in onsets if o > start + 5.0]
+        if not onsets:
+            raise ValueError("Keine Kante hinter dem Fensteranfang gefunden - "
+                             "Elemente eintragen oder Fit-Bereich prüfen.")
+        first_onset = min(onsets)
+        lo, hi = start, first_onset - 2.0
+    m = ((axis >= lo) & (axis <= hi) & (axis > 0) & np.isfinite(y) & (y > 0))
+    n = int(m.sum())
+    if n < 5:
+        raise ValueError(f"Untergrund-Fenster {lo:g}–{hi:g} eV enthält zu wenige "
+                         "positive Kanäle (mindestens 5).")
+    slope, ln_a = np.polyfit(np.log(axis[m]), np.log(y[m]), 1)
+    bg = np.full_like(axis, np.nan)
+    use = axis >= lo
+    bg[use] = np.exp(ln_a) * np.power(axis[use], slope)
+    return {"energy": axis, "data": y, "background": bg, "net": y - bg,
+            "window": (lo, hi), "r": float(-slope), "n_window": n,
+            "first_onset": first_onset, "col": int(col), "row": int(row)}
+
+
+def fitted_pixel_fraction(model: Any) -> Optional[float]:
+    """Anteil gefitteter Pixel (chisq endlich) oder None (unbekannt)."""
+    try:
+        data = np.asarray(model.chisq.data, dtype=float)
+        return float(np.isfinite(data).mean()) if data.size else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def background_subtracted_summed(session: EELSSession):

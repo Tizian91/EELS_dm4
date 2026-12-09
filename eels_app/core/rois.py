@@ -490,7 +490,7 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
         collection_angle=cfg.get("collection_angle"),
         free_edge_onsets=cfg.get("free_edge_onsets"),
         reference=cfg.get("reference"), with_background=True,
-        explicit=cfg.get("explicit"), **extra)
+        explicit=cfg.get("explicit"), source=cfg.get("source", "raw"), **extra)
     check = None
     try:
         check = q.compare_roi_fit_with_map(
@@ -506,7 +506,7 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
         "kind": "spectrum",
         "at": {k: float(v) for k, v in comp.items()},
         "sigma": {k: float(v) for k, v in comp_std.items()},
-        "data": "raw",
+        "data": "pca" if cfg.get("source") == "pca" else "raw",
         "elements": list(cfg["elements"]),
         "excluded": list(cfg.get("exclude") or []),
         "calibrated": bool(cfg.get("k_factors")),
@@ -599,7 +599,7 @@ def net_edge(session: EELSSession, roi_name: str, model_name: str,
         collection_angle=cfg.get("collection_angle"),
         free_edge_onsets=cfg.get("free_edge_onsets"),
         reference=cfg.get("reference"), with_background=True,
-        explicit=cfg.get("explicit"), **extra)
+        explicit=cfg.get("explicit"), source=cfg.get("source", "raw"), **extra)
     energy = np.asarray(net.axes_manager.signal_axes[0].axis, dtype=float)
     onsets = edge_positions([isolate], only_major=True)
     onset = float(onsets[0][0]) if onsets else float(energy[0])
@@ -615,6 +615,8 @@ def net_edge(session: EELSSession, roi_name: str, model_name: str,
                    roi=roi["name"], model=model_name, region=label(roi),
                    selection=selection_text(session, roi),
                    pixels=npx, element=isolate, method=net_method,
+                   data_source=("PCA-denoised" if cfg.get("source") == "pca"
+                                else "raw"),
                    snr=None if snr is None else round(float(snr), 1))
     return {
         "roi": roi["name"], "model": model_name, "element": isolate,
@@ -623,6 +625,7 @@ def net_edge(session: EELSSession, roi_name: str, model_name: str,
         "data": data, "subtracted": arr(extras.get("subtracted")),
         "background": arr(extras.get("background")),
         "onset": onset, "snr": snr,
+        "source": "pca" if cfg.get("source") == "pca" else "raw",
         "at": {k: float(v) for k, v in comp.items()},
         "sigma": {k: float(v) for k, v in comp_std.items()},
     }
@@ -684,7 +687,7 @@ def write_csv(session: EELSSession, path: str) -> int:
             w.writerow(
                 [row["roi"], label(roi), res.get("selection") or "",
                  res.get("n_pixels", n_pixels(roi, session)), row["model"],
-                 "Roh-Summe"]
+                 "PCA-Mittel" if res.get("data") == "pca" else "Roh-Mittel"]
                 + [_fmt(res.get("at", {}).get(el)) for el in elements]
                 + [_fmt(res.get("sigma", {}).get(el)) for el in elements]
                 + [chk.get("source", "")]

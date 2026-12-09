@@ -22,7 +22,7 @@ from __future__ import annotations
 import os
 from typing import Callable, Optional
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QBrush, QColor, QIcon, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractItemView,
@@ -652,7 +652,8 @@ class RoiTab(QWidget):
         """Mittleres Spektrum + mittlere Modellkurve ueber die ROI (kein Fit).
 
         Signal-Mittel folgt der globalen HL-Anzeigequelle (roh/PCA). Die
-        Modellkurve stammt aus dem BEREITS gefitteten Vollkarten-Modell.
+        Modellkurve stammt aus dem BEREITS gefitteten Vollkarten-Modell, sonst
+        (falls vorhanden) aus der Pixelkarte dieser ROI x Modell.
         """
         r = self._target_rect()
         if self.is_busy() or r is None or not self.session.has_hl:
@@ -670,6 +671,7 @@ class RoiTab(QWidget):
         src_pca = (self.session.hl_display_source == "pca"
                    and self.session.has_hl_pca())
         title = self._current or "Auswahl"
+        roi_name = self._current
 
         diag = {}
 
@@ -682,14 +684,22 @@ class RoiTab(QWidget):
             model_curve = insp.roi_mean_model(
                 self.session, x0, y0, x1, y1, model_name=model_name, mask=mask,
                 info=diag)
-            return mean_sig, model_curve
+            source = "Karten-Modell (Mittel)"
+            if model_curve is None and roi_name:
+                # Vollkarte hier nicht gefittet -> Pixelkarte der ROI nutzen.
+                alt = insp.roi_map_mean_model(self.session, roi_name,
+                                              model_name, mask=mask)
+                if alt is not None:
+                    model_curve = alt
+                    source = "ROI-Pixelkarte (Mittel)"
+            return mean_sig, model_curve, source
 
         def on_done(res):
-            mean_sig, model_curve = res
+            mean_sig, model_curve, source = res
             tag = " (PCA)" if src_pca else ""
             pairs = [(mean_sig, f"{title}: HL{tag} (Mittel)")]
             if model_curve is not None:
-                pairs.append((model_curve, "Karten-Modell (Mittel)"))
+                pairs.append((model_curve, source))
             elif diag.get("reason") in ("not_fitted", "error"):
                 # Nur melden, wenn ein Karten-Modell da ist (sonst Normalfall).
                 self.log(f"ROI „{title}“: " + insp.missing_curve_text(diag))
@@ -807,7 +817,7 @@ class RoiTab(QWidget):
                 collection_angle=cfg.get("collection_angle"),
                 free_edge_onsets=cfg.get("free_edge_onsets"),
                 progress_cb=progress_cb, reference=cfg.get("reference"),
-                explicit=cfg.get("explicit"))
+                explicit=cfg.get("explicit"), source=cfg.get("source", "raw"))
             return roi, loc
 
         def on_done(res):
@@ -821,6 +831,9 @@ class RoiTab(QWidget):
             self._sync_map_combo()
             self._replot()
             self.right_tabs.setCurrentWidget(self._panel_scroll)
+            # Mittel-Vorschau: Modellkurve jetzt aus der neuen Pixelkarte
+            # (nach Ende des Workers, sonst blockiert is_busy).
+            QTimer.singleShot(0, self._show_mean_preview)
 
         self.run_async(fn, on_done, f"Fitte ROI-Karte „{roi_name}“ ...",
                        with_progress=True)
@@ -939,7 +952,8 @@ class RoiTab(QWidget):
             tag = "Vorkante" if e["method"] == "preedge" else "Modell"
             snr = f", S/N {e['snr']:.0f}" if e.get("snr") is not None else ""
             mtxt = f" · {e['model']}" if len(models) > 1 else ""
-            name = f"{e['roi']} ({e['n_pixels']} px{snr}){mtxt} · {tag}"
+            ptxt = " · PCA" if e.get("source") == "pca" else ""
+            name = f"{e['roi']} ({e['n_pixels']} px{snr}){mtxt}{ptxt} · {tag}"
             series.append((e["energy"], e["net"], f"Netto {el} · {name}"))
             colors.append(e.get("color"))
             styles.append("-")
@@ -997,7 +1011,13 @@ class RoiTab(QWidget):
                 self.table.setItem(i, 0, it)
                 legacy = row["model"] == roimod.LEGACY_MAP_MODEL
                 m = QTableWidgetItem(row["model"] + (
+                    " · PCA" if res.get("data") == "pca" else "") + (
                     "" if row["model_exists"] or legacy else " (gelöscht)"))
+                if res.get("at"):
+                    m.setToolTip("Mittelspektrum gefittet auf "
+                                 + ("PCA-entrauschten Daten (Fit-Signal des "
+                                    "Modells)." if res.get("data") == "pca"
+                                    else "Rohdaten."))
                 if legacy:
                     m.setToolTip("Aus einer älteren Session übernommene "
                                  "ROI-Karte; mit welchem Modell sie gefittet "
@@ -1200,10 +1220,19 @@ class RoiTab(QWidget):
         self.panel.set_maps(maps, kind)
 
     # ------------------------------------------------------------------
+    def refresh_models(self) -> None:
+        """Nach Aenderungen an den Modellen (neu/umbenannt/geloescht)."""
+        self._refresh_model_combo()
+        self._refresh_table()
+
     def _refresh_model_combo(self) -> None:
         """Modell-Combo mit aktuellen Session-Modellen befuellen."""
         names = self.session.model_names()
         if not names:
+            self.cfg_model_combo.blockSignals(True)
+            self.cfg_model_combo.clear()
+            self.cfg_model_combo.blockSignals(False)
+            self._sync_elnes_elements()
             return
         cur = self.cfg_model_combo.currentText()
         self.cfg_model_combo.blockSignals(True)
