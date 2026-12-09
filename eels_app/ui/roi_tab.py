@@ -671,6 +671,8 @@ class RoiTab(QWidget):
                    and self.session.has_hl_pca())
         title = self._current or "Auswahl"
 
+        diag = {}
+
         def fn():
             sig = self.session.hl_for_display()
             if mask is not None:
@@ -678,7 +680,8 @@ class RoiTab(QWidget):
             else:
                 mean_sig = qmod.roi_mean_spectrum(sig, x0, y0, x1, y1)
             model_curve = insp.roi_mean_model(
-                self.session, x0, y0, x1, y1, model_name=model_name, mask=mask)
+                self.session, x0, y0, x1, y1, model_name=model_name, mask=mask,
+                info=diag)
             return mean_sig, model_curve
 
         def on_done(res):
@@ -687,6 +690,9 @@ class RoiTab(QWidget):
             pairs = [(mean_sig, f"{title}: HL{tag} (Mittel)")]
             if model_curve is not None:
                 pairs.append((model_curve, "Karten-Modell (Mittel)"))
+            elif diag.get("reason") in ("not_fitted", "error"):
+                # Nur melden, wenn ein Karten-Modell da ist (sonst Normalfall).
+                self.log(f"ROI „{title}“: " + insp.missing_curve_text(diag))
             self.canvas_mean.plot_compare(pairs)
 
         self.run_async(fn, on_done, "ROI-Mittel (Signal + Modell) ...")
@@ -767,10 +773,13 @@ class RoiTab(QWidget):
         chk = result.get("map_check")
         if not chk:
             return ""
+        diff = chk.get("settings_diff") or []
+        extra = (f" - Karte mit anderen Einstellungen gefittet "
+                 f"({', '.join(diff)})" if diff else "")
         if chk.get("flagged"):
             return (f"  ⚠ Karte ({chk['source']}) weicht ab bei "
-                    f"{', '.join(chk['flagged'])}")
-        return f"  (Karte {chk['source']} stimmt überein)"
+                    f"{', '.join(chk['flagged'])}{extra}")
+        return f"  (Karte {chk['source']} stimmt überein{extra})"
 
     def _fit(self) -> None:
         """ROI pixelweise fitten (eine ROI-Karte je Session)."""
@@ -797,7 +806,8 @@ class RoiTab(QWidget):
                 convergence_angle=cfg.get("convergence_angle"),
                 collection_angle=cfg.get("collection_angle"),
                 free_edge_onsets=cfg.get("free_edge_onsets"),
-                progress_cb=progress_cb, reference=cfg.get("reference"))
+                progress_cb=progress_cb, reference=cfg.get("reference"),
+                explicit=cfg.get("explicit"))
             return roi, loc
 
         def on_done(res):
@@ -985,8 +995,13 @@ class RoiTab(QWidget):
                 it.setIcon(_swatch(row.get("color") or "#888888"))
                 it.setData(Qt.UserRole, (row["roi"], row["model"]))
                 self.table.setItem(i, 0, it)
+                legacy = row["model"] == roimod.LEGACY_MAP_MODEL
                 m = QTableWidgetItem(row["model"] + (
-                    "" if row["model_exists"] else " (gelöscht)"))
+                    "" if row["model_exists"] or legacy else " (gelöscht)"))
+                if legacy:
+                    m.setToolTip("Aus einer älteren Session übernommene "
+                                 "ROI-Karte; mit welchem Modell sie gefittet "
+                                 "wurde, ist nicht gespeichert.")
                 if not row["model_exists"]:
                     m.setForeground(QBrush(QColor("#888888")))
                 self.table.setItem(i, 1, m)
@@ -1000,15 +1015,37 @@ class RoiTab(QWidget):
                     cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     self.table.setItem(i, 2 + j, cell)
                 chk = res.get("map_check")
+                tip = ""
                 if chk:
                     src = "PCA" if chk.get("source") == "pca" else "Roh"
-                    ctext = (f"⚠ {src}: " + ", ".join(
-                        f"{el} {chk['delta'][el]:+.1f}" for el in chk["flagged"])
-                        if chk.get("flagged") else f"✓ {src}")
+                    diff = chk.get("settings_diff") or []
+                    if diff:
+                        ctext = f"≠ Einstellungen ({src})"
+                        tip = ("Die Karte wurde mit anderen Einstellungen "
+                               "gefittet als dieser Mittelspektrum-Fit: "
+                               + ", ".join(diff) + ". Der Vergleich ist "
+                               "daher nicht aussagekräftig - Karte neu "
+                               "fitten oder Einstellungen angleichen.")
+                    elif chk.get("flagged"):
+                        ctext = f"⚠ {src}: " + ", ".join(
+                            f"{el} {chk['delta'][el]:+.1f}" for el in chk["flagged"])
+                    else:
+                        ctext = f"✓ {src}"
+                    if chk.get("flagged"):
+                        tip = (tip + "\n\n" if tip else "") + "Karte − " \
+                            "Mittelspektrum: " + ", ".join(
+                                f"{el} {v:+.1f} at%" for el, v in
+                                (chk.get("delta") or {}).items())
+                    if not chk.get("settings_known", True) and not diff:
+                        tip = (tip + "\n\n" if tip else "") + (
+                            "Einstellungen des Karten-Fits unbekannt (Karte "
+                            "vor dieser Programmversion gefittet).")
                 else:
                     ctext = "–"
                 c = QTableWidgetItem(ctext)
-                if chk and chk.get("flagged"):
+                if tip:
+                    c.setToolTip(tip)
+                if chk and (chk.get("flagged") or chk.get("settings_diff")):
                     c.setForeground(QBrush(QColor("#9a6700")))
                 self.table.setItem(i, 2 + len(elements), c)
                 mp = row.get("map")

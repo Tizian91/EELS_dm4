@@ -1511,34 +1511,8 @@ class QuantTab(QWidget):
         if model_name is not None and model_name != self.session.active_model_name():
             # Gespeicherte Parameter aus der ModelInstance lesen
             try:
-                mi = self.session.get_model_instance(model_name)
-                p = mi.quant_params or {}
-                elements = list(mi.elements or [])
-                fit_only = list(mi.fit_only_elements or [])
-                all_el = elements + [e for e in fit_only if e not in elements]
-                if self._is_explicit_from_params(p):
-                    fr = (qt.parse_ranges(p.get("bg_range_text", ""))
-                          + qt.parse_ranges(p.get("edge_ranges_text", "")))
-                else:
-                    fr = qt.parse_ranges(p.get("fit_ranges_text", ""))
-                cal = p.get("calibration") or {}
-                return {
-                    "elements": all_el,
-                    "gos": p.get("gos", "dft"),
-                    "fit_ranges": fr,
-                    "fine_structure": bool(p.get("fine_structure", False)),
-                    "use_low_loss": bool(p.get("use_low_loss", True)),
-                    "method": p.get("method", "smart (robust)"),
-                    "exclude": fit_only,
-                    "k_factors": (cal.get("k_factors") if cal.get("enabled")
-                                  else None),
-                    "beam_energy": p.get("beam_energy"),
-                    "convergence_angle": p.get("convergence_angle"),
-                    "collection_angle": p.get("collection_angle"),
-                    "free_edge_onsets": p.get("free_edge_onsets"),
-                    "reference": (getattr(mi, "mlls_reference", None)
-                                  if p.get("mlls") else None),
-                }
+                return qt.config_from_model_instance(
+                    self.session.get_model_instance(model_name))
             except KeyError:
                 pass  # Fallthrough: aktive UI-Felder nutzen
 
@@ -1546,9 +1520,13 @@ class QuantTab(QWidget):
         elements = qt.parse_elements(self.elements_edit.text())
         fit_only = [e for e in qt.parse_elements(self.fit_only_edit.text())
                     if e not in elements]
+        explicit = None
         if self._is_explicit():
-            fr = (qt.parse_ranges(self.bg_range.text())
-                  + qt.parse_ranges(self.edge_ranges.text()))
+            bgr = qt.parse_ranges(self.bg_range.text())
+            edr = qt.parse_ranges(self.edge_ranges.text())
+            fr = bgr + edr
+            if bgr and edr:
+                explicit = (bgr[0], edr)
         else:
             fr = qt.parse_ranges(self.fit_ranges.text())
         cal = self._calibration()
@@ -1559,6 +1537,7 @@ class QuantTab(QWidget):
             "fine_structure": self.chk_fine.isChecked(),
             "use_low_loss": self.chk_lowloss.isChecked(),
             "method": "smart" if self.method.currentIndex() == 0 else "fast",
+            "explicit": explicit,
             "exclude": fit_only,
             "k_factors": (cal.get("k_factors") if cal.get("enabled") else None),
             "beam_energy": self.beam.value() or None,

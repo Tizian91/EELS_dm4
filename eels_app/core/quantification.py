@@ -354,35 +354,14 @@ def _ensure_background_active(session: EELSSession, model: Any) -> None:
                         + " waren faelschlich frei - wieder fixiert.")
 
 
-def fit_explicit(
-    session: EELSSession,
-    bg_range: List[float],
-    edge_ranges: List[List[float]],
-    whole_map: bool = True,
-    progress_cb: Optional[Any] = None,
-) -> Any:
-    """Expliziter Zwei-Schritt-Fit (klassische Fenster-Logik) pro Pixel.
+def _explicit_fitter(model: Any, bg: List[float], edges: List[List[float]]):
+    """Zwei-Schritt-Fit EINES Spektrums (aktuelles Pixel) als Funktion.
 
-    1. PowerLaw-Untergrund NUR im ``bg_range`` fitten (Kanten aus).
-    2. Untergrund fixieren, Kanten in ``edge_ranges`` fitten.
-    3. Untergrund wieder freigeben (fuer das naechste Pixel).
-
-    So bestimmst du explizit, welcher Bereich den Untergrund definiert und
-    welche Bereiche die Kanten - funktioniert pixelweise auch fuer Karten.
+    1. PowerLaw-Untergrund NUR in ``bg`` (Kanten aus), 2. Untergrund fixieren
+    und Kanten in ``edges`` fitten, 3. Untergrund wieder freigeben. Gemeinsam
+    genutzt von Karten-Fit (:func:`fit_explicit`), ROI-Mittelspektrum und
+    ROI-Karte - damit alle exakt gleich rechnen.
     """
-    if session.model is None:
-        raise ValueError("Kein Modell vorhanden.")
-    if not bg_range or not edge_ranges:
-        raise ValueError("Background-Bereich und mindestens ein Kanten-Bereich noetig.")
-
-    model = session.model
-    bg = _clamp_ranges(session.signal_hl, [bg_range])
-    edges = _clamp_ranges(session.signal_hl, edge_ranges)
-    if not bg or not edges:
-        raise ValueError("Bereiche liegen ausserhalb der Datenachse.")
-    bg = bg[0]
-
-    _ensure_background_active(session, model)
     # Freie Untergrund-Parameter EINMAL festhalten (PowerLaw: nur A, r) und
     # nach jedem Pixel genau diese wiederherstellen. NICHT set_parameters_free():
     # das gibt auch origin/left_cutoff frei -> ab Pixel 2 entarteter Untergrund-
@@ -419,6 +398,180 @@ def fit_explicit(
         for p, was_free in bg_free:
             p.free = was_free
 
+    return fit_one
+
+
+def config_from_model_instance(mi: Any) -> Dict[str, Any]:
+    """Fit-Einstellungen (Format wie ``QuantTab.quant_config``) aus den
+    gespeicherten Parametern einer ModelInstance."""
+    p = mi.quant_params or {}
+    elements = list(mi.elements or [])
+    fit_only = list(mi.fit_only_elements or [])
+    all_el = elements + [e for e in fit_only if e not in elements]
+    explicit = None
+    if bool(p.get("explicit", False)):
+        bgr = parse_ranges(p.get("bg_range_text", ""))
+        edr = parse_ranges(p.get("edge_ranges_text", ""))
+        fr = bgr + edr
+        if bgr and edr:
+            explicit = (bgr[0], edr)
+    else:
+        fr = parse_ranges(p.get("fit_ranges_text", ""))
+    cal = p.get("calibration") or {}
+    return {
+        "elements": all_el,
+        "gos": p.get("gos", "dft"),
+        "fit_ranges": fr,
+        "fine_structure": bool(p.get("fine_structure", False)),
+        "use_low_loss": bool(p.get("use_low_loss", True)),
+        "method": normalize_method(p.get("method")),
+        "explicit": explicit,
+        "exclude": fit_only,
+        "k_factors": (cal.get("k_factors") if cal.get("enabled") else None),
+        "beam_energy": p.get("beam_energy"),
+        "convergence_angle": p.get("convergence_angle"),
+        "collection_angle": p.get("collection_angle"),
+        "free_edge_onsets": p.get("free_edge_onsets"),
+        "reference": (getattr(mi, "mlls_reference", None)
+                      if p.get("mlls") else None),
+    }
+
+
+# Lesbare Namen der Fit-Einstellungen (Gegenprobe: was unterscheidet sich?)
+FIT_SETTING_LABELS = {
+    "elements": "Elemente", "exclude": "Nur-Fit-Elemente", "gos": "GOS",
+    "fit_ranges": "Fit-Bereiche", "explicit": "Bereichs-Modus/Fenster",
+    "fine_structure": "Feinstruktur", "use_low_loss": "Low-Loss",
+    "method": "Fit-Methode", "beam_energy": "Strahlenergie",
+    "convergence_angle": "Konvergenzwinkel",
+    "collection_angle": "Kollektionswinkel",
+    "free_edge_onsets": "Kantenenergien kalibrieren", "mlls": "MLLS-Referenz",
+}
+
+
+def fit_settings_canonical(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Physikalisch relevante Fit-Einstellungen in vergleichbarer Form.
+
+    Ohne k-Faktoren/Nur-at%-Auswahl-Wirkung auf den FIT? - Nur-Fit-Elemente
+    gehoeren dazu (sie werden mitgefittet), k-Faktoren nicht (reine
+    Umrechnung, beide Seiten der Gegenprobe nutzen dieselben).
+    """
+    def r(v, n=3):
+        try:
+            return None if v in (None, 0, 0.0) else round(float(v), n)
+        except (TypeError, ValueError):
+            return None
+
+    def rng(lst):
+        return [[round(float(a), 2), round(float(b), 2)] for a, b in (lst or [])]
+
+    ex = cfg.get("explicit")
+    ref = cfg.get("reference")
+    ref_name = None
+    if ref is not None:
+        try:
+            ref_name = str(ref.metadata.get_item("MLLS.source", "")) or "Referenz"
+        except Exception:  # noqa: BLE001
+            ref_name = "Referenz"
+    return {
+        "elements": sorted(cfg.get("elements") or []),
+        "exclude": sorted(cfg.get("exclude") or []),
+        "gos": str(cfg.get("gos") or "dft").lower(),
+        "fit_ranges": sorted(rng(cfg.get("fit_ranges"))),
+        "explicit": ([rng([ex[0]])[0], sorted(rng(ex[1]))] if ex else None),
+        "fine_structure": bool(cfg.get("fine_structure")),
+        "use_low_loss": bool(cfg.get("use_low_loss", True)),
+        # Bei explizitem Modus / MLLS bestimmt nicht die Methode den Fit.
+        "method": (None if ex or ref is not None
+                   else normalize_method(cfg.get("method"))),
+        "beam_energy": r(cfg.get("beam_energy"), 2),
+        "convergence_angle": r(cfg.get("convergence_angle"), 3),
+        "collection_angle": r(cfg.get("collection_angle"), 3),
+        "free_edge_onsets": r(cfg.get("free_edge_onsets"), 3),
+        "mlls": ref_name,
+    }
+
+
+def fit_settings_differences(a: Dict[str, Any], b: Dict[str, Any]) -> List[str]:
+    """Lesbare Namen der Einstellungen, in denen sich zwei kanonische Sätze
+    unterscheiden (fehlende Schluessel werden nicht gewertet)."""
+    return [FIT_SETTING_LABELS.get(k, k) for k in FIT_SETTING_LABELS
+            if k in a and k in b and a[k] != b[k]]
+
+
+def _map_fit_settings(session: EELSSession, method: Optional[str] = None,
+                      explicit: Any = "keep") -> Dict[str, Any]:
+    """Einstellungen des aktiven Modells fuer das Protokoll des Karten-Fits.
+
+    ``method``: tatsaechlich verwendete Fit-Methode (Fit-Knopf), ueberschreibt
+    die gespeicherte. Explizit gefittete Karten tragen ihre Fenster.
+    """
+    try:
+        mi = session.get_model_instance(session.active_model_name())
+        cfg = config_from_model_instance(mi)
+        if method is not None:
+            cfg["method"] = method
+        if explicit != "keep":
+            cfg["explicit"] = explicit   # tatsaechlich verwendete Fenster
+        return {"fit_settings": fit_settings_canonical(cfg)}
+    except Exception:  # noqa: BLE001 - Protokoll darf den Fit nie stoeren
+        return {}
+
+
+def normalize_method(method: Any) -> str:
+    """'smart' | 'fast' | 'mlls' aus UI-Text ('smart (robust)', 'fast (schnell)')."""
+    m = str(method or "smart").strip().lower()
+    if m.startswith("fast"):
+        return "fast"
+    if m.startswith("mlls"):
+        return "mlls"
+    return "smart"
+
+
+def _explicit_windows(signal: Any, explicit: Any):
+    """``explicit=(bg_range, edge_ranges)`` -> geklemmt ``(bg, edges)`` oder None."""
+    if not explicit:
+        return None
+    bg_range, edge_ranges = explicit
+    bg = _clamp_ranges(signal, [bg_range]) if bg_range else []
+    edges = _clamp_ranges(signal, edge_ranges or [])
+    if not bg or not edges:
+        raise ValueError("Expliziter Modus: Background- und Kanten-Bereich "
+                         "liegen ausserhalb der Datenachse.")
+    return bg[0], edges
+
+
+def fit_explicit(
+    session: EELSSession,
+    bg_range: List[float],
+    edge_ranges: List[List[float]],
+    whole_map: bool = True,
+    progress_cb: Optional[Any] = None,
+) -> Any:
+    """Expliziter Zwei-Schritt-Fit (klassische Fenster-Logik) pro Pixel.
+
+    1. PowerLaw-Untergrund NUR im ``bg_range`` fitten (Kanten aus).
+    2. Untergrund fixieren, Kanten in ``edge_ranges`` fitten.
+    3. Untergrund wieder freigeben (fuer das naechste Pixel).
+
+    So bestimmst du explizit, welcher Bereich den Untergrund definiert und
+    welche Bereiche die Kanten - funktioniert pixelweise auch fuer Karten.
+    """
+    if session.model is None:
+        raise ValueError("Kein Modell vorhanden.")
+    if not bg_range or not edge_ranges:
+        raise ValueError("Background-Bereich und mindestens ein Kanten-Bereich noetig.")
+
+    model = session.model
+    bg = _clamp_ranges(session.signal_hl, [bg_range])
+    edges = _clamp_ranges(session.signal_hl, edge_ranges)
+    if not bg or not edges:
+        raise ValueError("Bereiche liegen ausserhalb der Datenachse.")
+    bg = bg[0]
+
+    _ensure_background_active(session, model)
+    fit_one = _explicit_fitter(model, bg, edges)
+
     # Eigene Bereichsauswahl (aus build_model) sichern und am Ende wieder
     # herstellen - der Fit setzt sie auf die Kanten-Fenster um.
     saved_switches = model._channel_switches.copy()
@@ -443,7 +596,9 @@ def fit_explicit(
     session.record("fit_explicit",
                    "Two-step fit: background window, then edge windows",
                    per_model=True, background_window_eV=list(bg),
-                   edge_windows_eV=edges, whole_map=bool(whole_map))
+                   edge_windows_eV=edges, whole_map=bool(whole_map),
+                   **(_map_fit_settings(session, explicit=(list(bg), edges))
+                      if whole_map else {}))
     return model
 
 
@@ -548,7 +703,8 @@ def fit_model(
                    per_model=True,
                    method=("smart_fit (HyperSpy)" if method == "smart"
                            else "fit (least squares)"),
-                   n_pixels=total)
+                   n_pixels=total,
+                   **_map_fit_settings(session, method, explicit=None))
     return model
 
 
@@ -966,8 +1122,11 @@ def fit_roi_maps(session: EELSSession, x0, y0, x1, y1, elements: List[str],
                  collection_angle: Optional[float] = None,
                  free_edge_onsets: Optional[float] = None,
                  progress_cb: Optional[Any] = None,
-                 reference: Any = None):
+                 reference: Any = None, explicit: Any = None):
     """Fittet NUR ein ROI-Rechteck pixelweise (eigenes Modell auf dem Ausschnitt).
+
+    ``explicit=(bg_range, edge_ranges)``: Zwei-Schritt-Fit je Pixel wie
+    :func:`fit_explicit` (expliziter Bereichsmodus des Modells).
 
     So lassen sich teure Fits (z. B. mit Feinstruktur) auf einen kleinen Bereich
     (etwa um eine Pore) beschraenken, statt die ganze Karte zu rechnen.
@@ -1044,13 +1203,25 @@ def fit_roi_maps(session: EELSSession, x0, y0, x1, y1, elements: List[str],
                 "ROI Onset-Kalibrierung (Grid): "
                 + ", ".join(f"{el} {d:+.2f} eV" for el, d in shifts.items()))
 
-    fit_once = (model.smart_fit if method == "smart" else model.fit)
+    method = normalize_method(method)
+    win = _explicit_windows(hl, explicit) if reference is None else None
+    saved = model._channel_switches.copy()
+    if win is not None:
+        fit_once = _explicit_fitter(model, *win)
+        method = "explicit"
+    elif method == "mlls":
+        fit_once = (lambda: mlls.fit_once(model))
+    else:
+        fit_once = (model.smart_fit if method == "smart" else model.fit)
     am = model.axes_manager
     total = int(am.navigation_size)
-    for i, _ in enumerate(am):
-        fit_once()
-        if progress_cb is not None:
-            progress_cb(i + 1, total)
+    try:
+        for i, _ in enumerate(am):
+            fit_once()
+            if progress_cb is not None:
+                progress_cb(i + 1, total)
+    finally:
+        model._channel_switches = saved
 
     roi = EELSSession(name="ROI")
     roi.signal_hl = hl
@@ -1069,7 +1240,9 @@ def fit_roi_maps(session: EELSSession, x0, y0, x1, y1, elements: List[str],
         fit_ranges_eV=fit_ranges or "full range",
         fine_structure=bool(fine_structure),
         low_loss_convolution=ll is not None,
-        method="smart_fit (HyperSpy)" if method == "smart" else "fit",
+        method={"smart": "smart_fit (HyperSpy)", "fast": "fit",
+                "explicit": "two-step (background window, then edges)",
+                "mlls": "MLLS fit"}.get(method, method),
         onset_grid_delta_eV=free_edge_onsets if free_edge_onsets else None,
         **mlls.record_info(reference))
     return roi, loc
@@ -1119,7 +1292,7 @@ def fit_roi(session: EELSSession, x0, y0, x1, y1, elements: List[str],
             free_edge_onsets: Optional[float] = None,
             reference: Any = None,
             with_background: bool = False,
-            mask: Any = "roi"):
+            mask: Any = "roi", explicit: Any = None):
     """Fittet das ueber ein ROI gemittelte HL-Spektrum und liefert die at%.
 
     ``mask``: ``"roi"`` (Standard) = Rechteck x0..y1; sonst Bool-Maske ueber
@@ -1139,7 +1312,7 @@ def fit_roi(session: EELSSession, x0, y0, x1, y1, elements: List[str],
         fine_structure=fine_structure, use_low_loss=use_low_loss, method=method,
         beam_energy=beam_energy, convergence_angle=convergence_angle,
         collection_angle=collection_angle, free_edge_onsets=free_edge_onsets,
-        reference=reference, mask=mask)
+        reference=reference, mask=mask, explicit=explicit)
     comp, comp_std = model_composition(model, exclude=exclude, k_factors=k_factors)
     model_sig = _model_as_signal(model)
     model_sig.metadata.General.title = "Modell (ROI)"
@@ -1262,8 +1435,12 @@ def _fit_roi_model(session: EELSSession, x0, y0, x1, y1, elements: List[str],
                    convergence_angle: Optional[float] = None,
                    collection_angle: Optional[float] = None,
                    free_edge_onsets: Optional[float] = None,
-                   reference: Any = None, mask: Any = "roi"):
+                   reference: Any = None, mask: Any = "roi",
+                   explicit: Any = None):
     """Baut + fittet ein Modell auf dem ROI-Mittelspektrum -> ``(model, hl_mean)``.
+
+    ``explicit=(bg_range, edge_ranges)``: Zwei-Schritt-Fit wie der Karten-Fit
+    im expliziten Bereichsmodus (sonst ein Fit ueber ``fit_ranges``).
 
     ``reference``: MLLS-Referenzspektrum (ersetzt die GOS-Kanten seiner
     Elemente, s. :mod:`.mlls`).
@@ -1341,7 +1518,15 @@ def _fit_roi_model(session: EELSSession, x0, y0, x1, y1, elements: List[str],
                 "ROI-Fit Onset-Kalibrierung (Grid): "
                 + ", ".join(f"{el} {d:+.2f} eV" for el, d in shifts.items()))
 
-    (model.smart_fit if method == "smart" else model.fit)()
+    win = _explicit_windows(hl, explicit)
+    if win is not None:
+        saved = model._channel_switches.copy()
+        try:
+            _explicit_fitter(model, *win)()
+        finally:
+            model._channel_switches = saved   # Anzeige: alle Fit-Bereiche
+        return model, hl
+    (model.smart_fit if normalize_method(method) == "smart" else model.fit)()
     return model, hl
 
 

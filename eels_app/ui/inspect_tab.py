@@ -313,6 +313,8 @@ class InspectTab(QWidget):
                 return q.masked_mean_spectrum(sig, mask)
             return q.roi_mean_spectrum(sig, x0, y0, x1, y1)
 
+        diag = {}
+
         def fn():
             out = []
             if want_hl and self.session.has_hl:
@@ -322,7 +324,7 @@ class InspectTab(QWidget):
             if want_model:
                 mc = insp.roi_mean_model(
                     self.session, x0, y0, x1, y1, model_name=model_name,
-                    mask=mask)
+                    mask=mask, info=diag)
                 if mc is not None:
                     out.append(("model", mc))
             if want_bg:
@@ -336,9 +338,7 @@ class InspectTab(QWidget):
         def on_done(out):
             tag = " (PCA)" if src_pca else ""
             if want_model and not any(kind == "model" for kind, _ in out):
-                self.log("Keine Modellkurve: Das Modell ist in der ROI noch nicht "
-                         "gefittet (Quantifizierung → 'Fit starten', ganze Karte) - "
-                         "oder im Reiter „ROI“ das ROI-Spektrum fitten.")
+                self.log(insp.missing_curve_text(diag))
             series, styles = [], []
             for kind, sig in out:
                 if kind == "hl":

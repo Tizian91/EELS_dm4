@@ -998,6 +998,20 @@ wurde.
   schwache Kanten geglättet oder verschoben hat. Bei Rohkarten hat das
   Einzelpixel zu wenig Signal.
 - Am besten eine ROI in einem homogenen Bereich wählen.
+- **„≠ Einstellungen"**: Die Karte wurde mit **anderen Fit-Einstellungen**
+  gefittet als der Mittelspektrum-Fit, z. B. weil Fit-Bereiche oder
+  Feinstruktur nach dem Karten-Fit geändert wurden. Welche Einstellungen
+  abweichen, zeigt der Tooltip der Zelle. Die Abweichung der Zahlen ist dann
+  **kein** Befund. Abhilfe: Karte neu fitten oder die Einstellungen angleichen.
+  Bei Karten, die vor dieser Programmversion gefittet wurden, sind die
+  Einstellungen unbekannt; das steht ebenfalls im Tooltip.
+
+> Mittelspektrum-Fit, ELNES und ROI-Pixelkarte rechnen wie der Karten-Fit
+> (Fit-Methode smart/fast; im **expliziten Bereichsmodus** zweistufig:
+> Untergrund im Background-Fenster fitten und fixieren, dann die Kanten).
+> Ältere Versionen haben hier abweichend gerechnet: einfacher Fit bei nicht
+> aktiven Modellen, im expliziten Modus ein Fit über alle Fenster zusammen.
+> Ältere ROI-Ergebnisse deshalb neu fitten.
 
 **Ergebnistabelle (rechts, „Ergebnisse (ROI × Modell)")** — eine Zeile je ROI und
 Modell: at% ± σ je Element, Karte-Gegenprobe, **Pixelkarte** (✓, falls für das

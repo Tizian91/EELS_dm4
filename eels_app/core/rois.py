@@ -313,7 +313,7 @@ def remove(session: EELSSession, name: str) -> None:
 # ----------------------------------------------------------------------
 # Pixelkarten je ROI x Modell
 # ----------------------------------------------------------------------
-LEGACY_MAP_MODEL = "ROI-Karte (alt)"
+LEGACY_MAP_MODEL = "ROI-Karte (alt)"   # Platzhalter-Modellname
 
 
 def map_sessions(session: EELSSession) -> Dict[str, Any]:
@@ -430,6 +430,37 @@ def _settings_fingerprint(session: EELSSession, model_name: str):
         return None, tpl
 
 
+def map_fit_settings(session: EELSSession, model_name: str):
+    """Kanonische Einstellungen des letzten Karten-Fits von ``model_name``
+    (aus dem Protokoll) oder None, wenn unbekannt (z. B. aeltere Sessions)."""
+    for e in reversed(getattr(session, "processing", None) or []):
+        if e.get("model") != model_name:
+            continue
+        if e.get("step") not in ("fit_map", "fit_explicit"):
+            continue
+        p = e.get("params") or {}
+        if p.get("whole_map") is False:
+            continue
+        return p.get("fit_settings")
+    return None
+
+
+def settings_check(session: EELSSession, model_name: str,
+                   cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Vergleich: Einstellungen des Mittelspektrum-Fits vs. des Karten-Fits.
+
+    ``{"known": bool, "differences": [lesbare Namen]}``.
+    """
+    from . import quantification as q
+
+    mapped = map_fit_settings(session, model_name)
+    if not mapped:
+        return {"known": False, "differences": []}
+    now = q.fit_settings_canonical(cfg)
+    return {"known": True,
+            "differences": q.fit_settings_differences(now, mapped)}
+
+
 def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
                  cfg: Dict[str, Any]):
     """Mittelspektrum der ROI mit den Einstellungen ``cfg`` des Modells fitten.
@@ -458,7 +489,8 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
         convergence_angle=cfg.get("convergence_angle"),
         collection_angle=cfg.get("collection_angle"),
         free_edge_onsets=cfg.get("free_edge_onsets"),
-        reference=cfg.get("reference"), with_background=True, **extra)
+        reference=cfg.get("reference"), with_background=True,
+        explicit=cfg.get("explicit"), **extra)
     check = None
     try:
         check = q.compare_roi_fit_with_map(
@@ -468,6 +500,7 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
                 mask=None if isinstance(m, str) else m))
     except Exception:  # noqa: BLE001 - Gegenprobe ist optional
         check = None
+    settings = settings_check(session, model_name, cfg) if check else None
     fp, tpl = _settings_fingerprint(session, model_name)
     result = {
         "kind": "spectrum",
@@ -486,7 +519,10 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
         "map_check": ({"source": check["map"]["source"],
                        "at": check["map"]["at"],
                        "delta": check["delta"],
-                       "flagged": check["flagged"]} if check else None),
+                       "flagged": check["flagged"],
+                       "settings_known": settings["known"],
+                       "settings_diff": settings["differences"]}
+                      if check else None),
     }
     roi.setdefault("results", {})[model_name] = result
     session.record("roi_result", f"ROI '{roi['name']}' fitted with model "
@@ -562,7 +598,8 @@ def net_edge(session: EELSSession, roi_name: str, model_name: str,
         convergence_angle=cfg.get("convergence_angle"),
         collection_angle=cfg.get("collection_angle"),
         free_edge_onsets=cfg.get("free_edge_onsets"),
-        reference=cfg.get("reference"), with_background=True, **extra)
+        reference=cfg.get("reference"), with_background=True,
+        explicit=cfg.get("explicit"), **extra)
     energy = np.asarray(net.axes_manager.signal_axes[0].axis, dtype=float)
     onsets = edge_positions([isolate], only_major=True)
     onset = float(onsets[0][0]) if onsets else float(energy[0])
@@ -635,7 +672,8 @@ def write_csv(session: EELSSession, path: str) -> int:
               + [f"{el} at%" for el in elements]
               + [f"{el} sigma" for el in elements]
               + ["Karte Quelle"] + [f"{el} Karte-Fit" for el in elements]
-              + ["Abweichung", "Fingerabdruck", "Vorlage", "Zeit"])
+              + ["Abweichung", "Karte andere Einstellungen", "Fingerabdruck",
+                 "Vorlage", "Zeit"])
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(header)
@@ -652,6 +690,7 @@ def write_csv(session: EELSSession, path: str) -> int:
                 + [chk.get("source", "")]
                 + [_fmt((chk.get("delta") or {}).get(el)) for el in elements]
                 + [", ".join(chk.get("flagged") or []),
+                   ", ".join(chk.get("settings_diff") or []),
                    res.get("fingerprint") or "", res.get("template") or "",
                    res.get("time", "")])
     return len(rows)

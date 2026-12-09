@@ -162,7 +162,8 @@ def background_curve_at(session: EELSSession, col: int, row: int,
 
 
 def roi_mean_model(session: EELSSession, x0, y0, x1, y1,
-                   model_name: Optional[str] = None, mask=None) -> Optional[Any]:
+                   model_name: Optional[str] = None, mask=None,
+                   info: Optional[dict] = None) -> Optional[Any]:
     """Mittlere Modellkurve ueber ein ROI aus dem BEREITS gefitteten Modell.
 
     Wertet das gespeicherte Modell an JEDEM ROI-Pixel aus (``_model2plot`` mit
@@ -176,12 +177,12 @@ def roi_mean_model(session: EELSSession, x0, y0, x1, y1,
     """
     return _roi_mean_curve(session, x0, y0, x1, y1, model_name,
                            lambda m: m._model2plot(m.axes_manager),
-                           "Modell (ROI-Mittel)", mask=mask)
+                           "Modell (ROI-Mittel)", mask=mask, info=info)
 
 
 def roi_mean_background(session: EELSSession, x0, y0, x1, y1,
                         model_name: Optional[str] = None,
-                        mask=None) -> Optional[Any]:
+                        mask=None, info: Optional[dict] = None) -> Optional[Any]:
     """Mittlerer Untergrund ueber ein ROI aus dem BEREITS gefitteten Modell.
 
     Pixelweise wie :func:`background_curve_at` ausgewertet und gemittelt
@@ -196,18 +197,24 @@ def roi_mean_background(session: EELSSession, x0, y0, x1, y1,
             raise ValueError("kein Untergrund")
         return vals
     return _roi_mean_curve(session, x0, y0, x1, y1, model_name, _bg,
-                           "Untergrund (ROI-Mittel)", mask=mask)
+                           "Untergrund (ROI-Mittel)", mask=mask, info=info)
 
 
 def _roi_mean_curve(session: EELSSession, x0, y0, x1, y1,
                     model_name: Optional[str], evaluate, title: str,
-                    mask=None) -> Optional[Any]:
+                    mask=None, info: Optional[dict] = None) -> Optional[Any]:
     """Mittelt ``evaluate(model)`` (Kurve am aktuellen Pixel) ueber die
     gefitteten Pixel eines ROI; NaN-Kanaele werden je Kanal ausgelassen.
     ``mask``: optionale Bool-Maske (Zeilen, Spalten) im vollen Gitter -
-    nur Pixel mit True (Ausschluss/t/λ-Fenster der ROI)."""
+    nur Pixel mit True (Ausschluss/t/λ-Fenster der ROI).
+    ``info`` (optional, dict) erhaelt die Diagnose: ``reason`` ("no_model",
+    "not_fitted", "error", "ok"), ``n_pixels``, ``n_fitted``, ``n_used``,
+    ``error`` (erste Fehlermeldung)."""
+    info = info if info is not None else {}
+    info.update(reason="ok", n_pixels=0, n_fitted=0, n_used=0, error=None)
     model = _resolve_model(session, model_name)
     if model is None or not session.has_hl:
+        info["reason"] = "no_model"
         return None
     am = model.axes_manager
     nav_dim = am.navigation_dimension
@@ -229,7 +236,9 @@ def _roi_mean_curve(session: EELSSession, x0, y0, x1, y1,
         pixels = [(col, 0) for col in range(a, b + 1)]
     else:
         pixels = [(0, 0)]
+    info["n_pixels"] = len(pixels)
     if not pixels:
+        info["reason"] = "not_fitted"
         return None
 
     total = None
@@ -242,9 +251,13 @@ def _roi_mean_curve(session: EELSSession, x0, y0, x1, y1,
                 am.indices = (int(col),)
             if not _current_pixel_fitted(model):
                 continue          # nur gefittete Pixel mitteln (keine Startwerte)
+            info["n_fitted"] += 1
             vals = np.asarray(evaluate(model), dtype=float)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            if info["error"] is None:
+                info["error"] = f"{type(exc).__name__}: {exc}"
             continue
+        info["n_used"] += 1
         if total is None:
             total = np.zeros_like(vals)
             counts = np.zeros_like(vals)
@@ -252,6 +265,7 @@ def _roi_mean_curve(session: EELSSession, x0, y0, x1, y1,
         total[finite] += vals[finite]
         counts[finite] += 1
     if total is None:
+        info["reason"] = "error" if info["n_fitted"] else "not_fitted"
         return None
     mean = np.full_like(total, np.nan)
     nz = counts > 0
@@ -261,9 +275,31 @@ def _roi_mean_curve(session: EELSSession, x0, y0, x1, y1,
     # Vorlage - gleiche Signalachse wie _model2plot).
     from .quantification import roi_mean_spectrum
     curve = roi_mean_spectrum(session.signal_hl, x0, y0, x1, y1)
+    if np.shape(curve.data) != mean.shape:
+        info["reason"] = "error"
+        info["error"] = (f"Modell hat {mean.shape[-1]} Energiekanäle, das "
+                         f"Spektrum {np.shape(curve.data)[-1]}")
+        return None
     curve.data = mean
     curve.metadata.General.title = title
     return curve
+
+
+def missing_curve_text(info: dict, what: str = "Modellkurve") -> str:
+    """Verstaendliche Begruendung, warum keine gemittelte Kurve entstand."""
+    reason = (info or {}).get("reason")
+    if reason == "no_model":
+        return (f"Keine {what}: Für das gewählte Modell ist kein gefittetes "
+                "Modell geladen (Quantifizierung → 'Fit starten', ganze Karte).")
+    if reason == "not_fitted":
+        return (f"Keine {what}: Keines der {info.get('n_pixels', 0)} Pixel der "
+                "ROI ist im Karten-Fit als gefittet markiert (chisq fehlt/NaN) "
+                "- Modell im Quantifizierungs-Reiter als Karte fitten.")
+    if reason == "error":
+        return (f"Keine {what}: Die Auswertung des Modells ist an "
+                f"{info.get('n_fitted', 0)} gefitteten Pixeln fehlgeschlagen "
+                f"({info.get('error') or 'unbekannter Fehler'}).")
+    return f"Keine {what}."
 
 
 def pixel_spectra(
