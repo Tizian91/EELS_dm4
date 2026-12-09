@@ -300,6 +300,14 @@ def rename(session: EELSSession, old: str, new: str) -> Dict[str, Any]:
     if new != old and new in names(session):
         raise ValueError(f"ROI '{new}' existiert bereits.")
     roi["name"] = new
+    # Festgehaltene Netto-Kanten mitziehen (automatische Namen anpassen).
+    from . import elnes as _elnes
+    for e in _elnes.entries(session):
+        if e.get("roi") == old:
+            auto = e.get("label") == _elnes.auto_label(e)
+            e["roi"] = new
+            if auto:
+                e["label"] = _elnes.auto_label(e)
     return roi
 
 
@@ -636,7 +644,8 @@ def elnes_snr(energy, net, data, onset: float, n_pix: int,
 
 def net_edge(session: EELSSession, roi_name: str, model_name: str,
              cfg: Dict[str, Any], isolate: str,
-             net_method: str = "model") -> Dict[str, Any]:
+             net_method: str = "model",
+             preedge_offsets: Optional[List[float]] = None) -> Dict[str, Any]:
     """Netto-Kante von ``isolate`` im Mittelspektrum der ROI (immer gemittelt).
 
     Rechnet IMMER auf dem Mittel aller Pixel der ROI (Fit-Signal) - ein
@@ -666,7 +675,9 @@ def net_edge(session: EELSSession, roi_name: str, model_name: str,
         collection_angle=cfg.get("collection_angle"),
         free_edge_onsets=cfg.get("free_edge_onsets"),
         reference=cfg.get("reference"), with_background=True,
-        explicit=cfg.get("explicit"), source=cfg.get("source", "raw"), **extra)
+        explicit=cfg.get("explicit"), source=cfg.get("source", "raw"),
+        preedge_offsets=preedge_offsets if net_method == "preedge" else None,
+        **extra)
     energy = np.asarray(net.axes_manager.signal_axes[0].axis, dtype=float)
     onsets = edge_positions([isolate], only_major=True)
     onset = float(onsets[0][0]) if onsets else float(energy[0])
@@ -693,6 +704,12 @@ def net_edge(session: EELSSession, roi_name: str, model_name: str,
         "background": arr(extras.get("background")),
         "onset": onset, "snr": snr,
         "source": "pca" if cfg.get("source") == "pca" else "raw",
+        "preedge_offsets": (list(preedge_offsets) if preedge_offsets
+                            and net_method == "preedge" else None),
+        "preedge_window": extras.get("preedge_window"),
+        "selection": selection_text(session, roi),
+        "fingerprint": _settings_fingerprint(session, model_name)[0],
+        "template": _settings_fingerprint(session, model_name)[1],
         "at": {k: float(v) for k, v in comp.items()},
         "sigma": {k: float(v) for k, v in comp_std.items()},
     }

@@ -1012,7 +1012,8 @@ ELNES_METHODS = ("model", "preedge")
 def roi_net_edge(session: EELSSession, x0, y0, x1, y1, elements: List[str],
                  isolate: str, net_method: str = "model",
                  preedge_window: Optional[List[float]] = None,
-                 with_background: bool = False, **fit_kwargs):
+                 with_background: bool = False,
+                 preedge_offsets: Optional[List[float]] = None, **fit_kwargs):
     """Isolierte, experimentelle Netto-Kante eines Elements (fuer ELNES/Bindung).
 
     Fittet das gemittelte ROI-Spektrum EINMAL mit ALLEN Elementen. Dann:
@@ -1056,8 +1057,13 @@ def roi_net_edge(session: EELSSession, x0, y0, x1, y1, elements: List[str],
     subtracted = None
     if net_method == "preedge":
         onset = _edge_onset_of(model, isolate)
-        lo, hi = (preedge_window if preedge_window
-                  else (onset - 30.0, onset - 3.0))
+        if preedge_window:
+            lo, hi = preedge_window
+        elif preedge_offsets:
+            # Fenster relativ zum Onset (z. B. (-30, -3)) - unabhaengig vom Element
+            lo, hi = onset + float(preedge_offsets[0]), onset + float(preedge_offsets[1])
+        else:
+            lo, hi = onset - 30.0, onset - 3.0
         lo, hi = sorted((float(lo), float(hi)))
         axis = np.asarray(hl.axes_manager.signal_axes[0].axis, dtype=float)
         if int(((axis >= lo) & (axis <= hi) & (y > 0)).sum()) < 5:
@@ -1106,7 +1112,10 @@ def roi_net_edge(session: EELSSession, x0, y0, x1, y1, elements: List[str],
     if not with_background:
         return net, comp, comp_std
     extras: Dict[str, Any] = {"data": hl.deepcopy(), "subtracted": None,
-                              "background": None}
+                              "background": None,
+                              "preedge_window": ([float(lo), float(hi)]
+                                                 if net_method == "preedge"
+                                                 else None)}
     extras["data"].metadata.General.title = "Daten (gefittetes Spektrum)"
     if subtracted is not None:
         sub = hl.deepcopy()

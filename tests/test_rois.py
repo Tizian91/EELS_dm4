@@ -426,10 +426,15 @@ class TestRoiTab(unittest.TestCase):
                          ["Gesamte Karte", "Korn", "Punkt"])
         self.assertIn("Sehr kleine ROI", tab.lbl_elnes.text())
         self.assertIn("Punkt", tab.lbl_elnes.text())
-        labels = [l.get_label() for l in tab.canvas_mean.ax.get_lines()
-                  if l.get_label().startswith("Netto")]
+        # Vorschau im Reiter „ELNES“ (gestrichelt), nicht im Mittel-Plot
+        labels = [l.get_label() for l in tab.elnes_panel.canvas.ax.get_lines()
+                  if l.get_label().startswith("Vorschau")]
         self.assertEqual(len(labels), 3)
         self.assertTrue(any("(25 px" in l for l in labels))
+        self.assertFalse(any(l.get_label().startswith("Vorschau")
+                             for l in tab.canvas_mean.ax.get_lines()))
+        self.assertEqual(s.elnes, [])                  # noch nichts festgehalten
+        self.assertTrue(tab.btn_elnes_hold.isEnabled())
         # erneut fuer dieselbe ROI -> ersetzt, nicht doppelt
         with mock.patch.object(q, "roi_net_edge", _fake_net_edge(calls)):
             tab._compute_elnes(all_rois=False)
@@ -446,6 +451,97 @@ class TestRoiTab(unittest.TestCase):
                          ["Gesamte Karte", "Punkt"])
         tab._clear_elnes()
         self.assertEqual(tab._elnes, [])
+        self.assertEqual(s.elnes, [])
+
+    def test_elnes_hold_persist_and_preedge_window(self):
+        app = _base.qapp()  # Referenz halten
+        import tempfile
+        from eels_app.core import elnes as elmod
+        from eels_app.core.session import EELSSession
+        from eels_app.ui import roi_tab as rt
+
+        s = _session()
+        logs = []
+
+        def run_async(fn, done, _msg, *a, **kw):
+            done(fn(*a))
+
+        tab = rt.RoiTab(s, run_async, logs.append)
+        cfgs = {"Mo+S": {"elements": ["Mo", "S"], "gos": "dft"}}
+        tab.get_quant_config = lambda name=None: cfgs.get(name, {})
+        tab.refresh_after_load()
+        rois.add(s, "Korn", 2, 2, 6, 6)
+        tab._current = "Korn"
+        tab._refresh_list(select="Korn")
+        tab.cfg_model_combo.setCurrentText("Mo+S")
+        tab.elnes_el.setCurrentText("S")
+        # Vorkanten-Fenster nur bei Vorkanten-Methode aktiv
+        self.assertFalse(tab.pre_lo.isEnabled())
+        tab.elnes_method.setCurrentIndex(tab.elnes_method.findData("preedge"))
+        self.assertTrue(tab.pre_lo.isEnabled())
+        tab.pre_lo.setValue(-25.0)
+        tab.pre_hi.setValue(-5.0)
+        calls = []
+        with mock.patch.object(q, "roi_net_edge", _fake_net_edge(calls)):
+            tab._compute_elnes(all_rois=False)
+        self.assertEqual(calls[-1]["preedge_offsets"], [-25.0, -5.0])
+        self.assertEqual(len(tab._elnes), 1)
+        tab._hold_elnes()
+        self.assertEqual(tab._elnes, [])
+        self.assertEqual(len(s.elnes), 1)
+        e = s.elnes[0]
+        self.assertEqual(e["preedge_offsets"], [-25.0, -5.0])
+        self.assertIn("−", elmod.method_text(e) + "−")
+        self.assertEqual(tab.elnes_panel.table.rowCount(), 1)
+        self.assertTrue(any(l.get_label().startswith(e["label"])
+                            for l in tab.elnes_panel.canvas.ax.get_lines()))
+        # gleiche Kombination erneut festhalten -> ersetzt
+        with mock.patch.object(q, "roi_net_edge", _fake_net_edge(calls)):
+            tab._compute_elnes(all_rois=False)
+        tab._hold_elnes()
+        self.assertEqual(len(s.elnes), 1)
+        # anderes Fenster -> eigener Eintrag
+        tab.pre_lo.setValue(-40.0)
+        with mock.patch.object(q, "roi_net_edge", _fake_net_edge(calls)):
+            tab._compute_elnes(all_rois=False)
+        tab._hold_elnes()
+        self.assertEqual(len(s.elnes), 2)
+        # Umbenennen der ROI zieht festgehaltene Kurven mit
+        with mock.patch.object(rt.QInputDialog, "getText",
+                               return_value=("Matrix", True)):
+            tab._rename_roi()
+        self.assertEqual({x["roi"] for x in s.elnes}, {"Matrix"})
+        self.assertTrue(all("Matrix" in x["label"] for x in s.elnes))
+        # Normierung
+        e0 = s.elnes[0]
+        x0 = float(e0["energy"][5]) - float(e0["onset"])
+        y = elmod.normalized(e0, [x0, x0 + 10.0])
+        self.assertEqual(np.shape(y), np.shape(e0["net"]))
+        with self.assertRaises(ValueError):
+            elmod.normalized(e0, [5000.0, 5010.0])
+        # Speichern / Laden
+        with tempfile.TemporaryDirectory() as d:
+            elmod.save(s, d)
+            s2 = EELSSession()
+            elmod.load(s2, d)
+            self.assertEqual(len(s2.elnes), 2)
+            np.testing.assert_allclose(s2.elnes[0]["net"], s.elnes[0]["net"])
+            self.assertEqual(s2.elnes[0]["preedge_offsets"], [-25.0, -5.0])
+            self.assertFalse(any(k.startswith("_") for k in s2.elnes[0]))
+            # CSV
+            path = os.path.join(d, "x.csv")
+            self.assertEqual(elmod.write_csv(s2.elnes, path), 2)
+            with open(path, encoding="utf-8-sig") as f:
+                txt = f.read()
+            self.assertIn("Vorkanten-Power-Law", txt)
+        # ROI loeschen: festgehaltene Kurven bleiben (Status „ROI gelöscht“)
+        with mock.patch.object(rt.QMessageBox, "question",
+                               return_value=rt.QMessageBox.Yes):
+            tab._delete_roi()
+        self.assertEqual(len(s.elnes), 2)
+        tab.elnes_panel.refresh()
+        st = tab.elnes_panel.table.item(0, tab.elnes_panel.table.columnCount() - 1)
+        self.assertIn("ROI gelöscht", st.text())
 
     def test_pixel_maps_selectable_and_overlay_source(self):
         app = _base.qapp()  # Referenz halten

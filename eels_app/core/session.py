@@ -255,6 +255,8 @@ class EELSSession:
         self.roi_location: Any = None
         # Benannte ROIs (Rechtecke) mit Ergebnissen je Modell - s. core/rois.py.
         self.rois: List[Dict[str, Any]] = []
+        # Festgehaltene Netto-Kanten (ELNES) - s. core/elnes.py; elnes.json.
+        self.elnes: List[Dict[str, Any]] = []
 
         # Multi-Modell-Unterstuetzung:
         # _models: {name -> ModelInstance}, geordnet (Einfuegereihenfolge erhalten).
@@ -621,6 +623,12 @@ class EELSSession:
         elif os.path.isdir(legacy_dir):
             shutil.rmtree(legacy_dir, ignore_errors=True)
 
+        try:
+            from . import elnes as _elnes
+            _elnes.save(self, path)
+        except Exception as exc:  # noqa: BLE001
+            self.add_log(f"Netto-Kanten nicht gespeichert: {exc}")
+
         meta = {k: getattr(self, k) for k in self._META_FIELDS}
         meta["active_model"] = self._active_model
         meta["models"] = models_meta
@@ -789,6 +797,11 @@ class EELSSession:
                 sess.roi_session = EELSSession.load(roi_dir)
             except Exception:  # noqa: BLE001
                 sess.roi_session = None
+        try:
+            from . import elnes as _elnes
+            _elnes.load(sess, path)
+        except Exception:  # noqa: BLE001
+            sess.elnes = []
         # Aeltere Sessions: einzelne ROI-Karte als benannte ROI uebernehmen.
         try:
             from . import rois as _rois

@@ -962,17 +962,43 @@ ausgeschlossenen Bereiche (§7) weg.
      **allen** Elementen gefittet. Gezeigt wird **Daten − (Modell ohne die Kanten
      dieses Elements)**, also Daten − Untergrund − Nachbarkanten. Diese Methode
      ist bei **überlappenden** Kanten nötig (N-K auf Mo-M₂,₃).
-   - **„Vorkanten-Power-Law"**: klassischer Power-Law-Fit im Fenster **30–3 eV vor
-     der Kante**, extrapoliert und abgezogen. Sie liefert die **sauberste ELNES für
-     frei stehende Kanten** (z. B. **S-L₂,₃** in MoS₂). Sie gilt aber nur **bis zur
-     nächsten Kante**, bei S also bis Mo-M₄,₅ ≈ 227 eV.
+   - **„Vorkanten-Power-Law"**: klassischer Power-Law-Fit in einem Fenster **vor
+     der Kante**, extrapoliert und abgezogen. Das Fenster stellst du unter
+     **„Vorkanten-Fenster: Onset … eV"** relativ zum Onset ein (Standard
+     **−30 … −3 eV**; nur bei dieser Methode aktiv). Es darf keine andere Kante
+     enthalten. Die Methode liefert die **sauberste ELNES für frei stehende
+     Kanten** (z. B. **S-L₂,₃** in MoS₂). Sie gilt aber nur **bis zur nächsten
+     Kante**, bei S also bis Mo-M₄,₅ ≈ 227 eV.
 3. **„Gewählte ROI"** berechnet die Netto-Kante der ausgewählten ROI, **„Alle
-   ROIs"** die aller ROIs in einem Durchgang. Die Kurven werden **übereinander
-   gelegt**, jede in der Farbe ihrer ROI und auf die Onset-Region gezoomt (mit
-   Kanten-Markern). Eine erneute Berechnung derselben ROI ersetzt nur deren
-   Kurve. **„Kurven löschen"** leert die Grafik. Umbenennen oder Löschen einer
-   ROI wirkt sich auch auf ihre Kurve aus.
-4. **Legende lesen.** Zu jeder Kurve stehen die **Pixelzahl** und ein **S/N**.
+   ROIs"** die aller ROIs in einem Durchgang. Das Ergebnis ist zunächst eine
+   **Vorschau**: Sie erscheint **gestrichelt** im rechten Reiter **„ELNES"**,
+   jede Kurve in der Farbe ihrer ROI und auf die Onset-Region gezoomt (mit
+   Kanten-Markern). Eine erneute Berechnung derselben Kombination ersetzt nur
+   deren Vorschau-Kurve. **„Vorschau verwerfen"** leert die Vorschau.
+4. **„Festhalten"** übernimmt die Vorschau-Kurven in die **Liste** des Reiters
+   „ELNES" — nur das, was du für die Auswertung behalten willst. Festgehaltene
+   Kurven werden **mit der Session gespeichert** (`elnes.json`) und
+   durchgezogen gezeichnet. Zu jedem Eintrag gehören ROI, Modell, Element,
+   Methode (inkl. Vorkanten-Fenster), Fit-Signal Roh/PCA, Pixelzahl, S/N und
+   Zeitpunkt.
+   - Eindeutig ist ein Eintrag durch **ROI · Modell · Element · Methode ·
+     Fenster**. Dieselbe Kombination erneut festhalten **ersetzt** ihn (der
+     Name bleibt); ein anderes Vorkanten-Fenster gibt einen **eigenen** Eintrag.
+   - **Häkchen** = im Plot zeigen. **Doppelklick auf den Namen** = umbenennen
+     (der Name steht in Legende und CSV). **„Löschen"** entfernt die markierten
+     Zeilen.
+   - **Status:** „≠ Einstellungen", wenn das Modell nach dem Festhalten geändert
+     wurde (Fingerabdruck); „ROI gelöscht" / „Modell gelöscht", wenn es die
+     ROI bzw. das Modell nicht mehr gibt — die Kurve bleibt trotzdem erhalten.
+     Umbenennen einer ROI zieht ihre festgehaltenen Kurven mit.
+   - **„Normieren: Fläche Onset + … eV"** teilt jede Kurve durch die Fläche
+     ihrer Netto-Kante im Fenster (Standard +30 … +50 eV, hinter der
+     Feinstruktur und vor der nächsten Kante). So werden ROIs unterschiedlicher
+     Dicke bzw. Pixelzahl in der **Form** vergleichbar.
+   - **„CSV …"** exportiert die angehakten Einträge: oben die Einstellungen, darunter
+     je Eintrag Energie- und Netto-Spalte (normiert, wenn Normieren an ist).
+     Für Abbildungen: Figuren-Editor des Plots.
+5. **Legende lesen.** Zu jeder Kurve stehen die **Pixelzahl** und ein **S/N**.
    Das S/N wird aus der Zählstatistik im Fenster 0–30 eV nach dem Onset
    berechnet: Summe(Netto)·√N / √Summe(Daten). Es wächst mit √(Pixelzahl).
    - Unterschiede zwischen zwei Kurven, die **deutlich kleiner als ~1/S/N** der
@@ -981,14 +1007,14 @@ ausgeschlossenen Bereiche (§7) weg.
      Feinstruktur kaum vom Rauschen zu trennen.
    - Sind die Daten nicht in Counts skaliert, taugt das S/N nur als **relativer
      Vergleich** zwischen ROIs.
-5. **„Daten + abgezogene Kurven mitzeigen"** zeichnet zusätzlich die **Daten**
+6. **„Daten + abgezogene Kurven"** (Reiter „ELNES") zeichnet zusätzlich die **Daten**
    (das gefittete Mittelspektrum), die **abgezogene Kurve** (gestrichelt) und bei
    Methode Modell den **reinen PowerLaw-Untergrund** (gepunktet). Die abgezogene
    Kurve ist bei Methode Modell *Untergrund + Nachbarkanten (ohne N)*, also inkl.
    Mo-M₂,₃ unter N-K. Bei Methode Vorkante ist es das Power-Law. Es gilt exakt
    **Netto = Daten − abgezogene Kurve**. Beim Export über den Figuren-Editor bzw.
    „Daten (CSV) …" landet jede Kurve als **eigene Spalte**.
-6. **Kontrolle:** Vor der Kante muss die Netto-Kurve **um 0** liegen. Ein Sprung
+7. **Kontrolle:** Vor der Kante muss die Netto-Kurve **um 0** liegen. Ein Sprung
    bei **~284 eV** ist die **C-K-Kante** (Trägerfilm/Kontamination) und gehört
    nicht zur gesuchten Kante.
 

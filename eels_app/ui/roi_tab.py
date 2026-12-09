@@ -55,6 +55,7 @@ from ..core import rois as roimod
 from ..core.session import EELSSession
 from . import settings
 from .layout_helpers import make_split_layout
+from .elnes_panel import ElnesPanel
 from .map_display import MapDisplayPanel
 from .mpl_canvas import ImageCanvas, SpectrumCanvas
 
@@ -177,7 +178,6 @@ class RoiTab(QWidget):
         self.elnes_el = QComboBox()
         self.elnes_el.setToolTip("Element, dessen Kante isoliert wird "
                                  "(Daten − Untergrund − Nachbarkanten).")
-        self.elnes_el.currentIndexChanged.connect(lambda *_: self._plot_elnes())
         r1.addWidget(self.elnes_el, 1)
         ve.addLayout(r1)
         self.elnes_method = QComboBox()
@@ -192,14 +192,32 @@ class RoiTab(QWidget):
             "extrapoliert. Sauberste ELNES für frei stehende Kanten (S-L2,3 in "
             "MoS2) - gültig nur bis zur nächsten Kante.")
         ve.addWidget(self.elnes_method)
-        self.chk_elnes_sub = QCheckBox("Daten + abgezogene Kurven mitzeigen")
-        self.chk_elnes_sub.toggled.connect(lambda *_: self._plot_elnes())
-        ve.addWidget(self.chk_elnes_sub)
+        rw = QHBoxLayout()
+        self.lbl_pre = QLabel("Vorkanten-Fenster: Onset")
+        rw.addWidget(self.lbl_pre)
+        self.pre_lo = QDoubleSpinBox()
+        self.pre_hi = QDoubleSpinBox()
+        for sb, val in ((self.pre_lo, -30.0), (self.pre_hi, -3.0)):
+            sb.setRange(-200.0, 0.0)
+            sb.setDecimals(1)
+            sb.setSingleStep(1.0)
+            sb.setValue(val)
+            sb.setSuffix(" eV")
+            sb.setToolTip("Fenster für den Power-Law-Fit relativ zum Onset der "
+                          "Kante (negativ = davor). Standard −30 … −3 eV. "
+                          "Darf keine andere Kante enthalten.")
+            rw.addWidget(sb)
+        rw.addStretch(1)
+        ve.addLayout(rw)
+        self.elnes_method.currentIndexChanged.connect(
+            lambda *_: self._sync_preedge_enabled())
+        self._sync_preedge_enabled()
         r2 = QHBoxLayout()
         self.btn_elnes = QPushButton("Gewählte ROI")
         self.btn_elnes.setToolTip(
-            "Netto-Kante im Mittelspektrum der ausgewählten ROI (immer über ALLE "
-            "Pixel der ROI gemittelt, Rohdaten). Modell = Auswahl unter 2.")
+            "Netto-Kante im Mittelspektrum der ausgewählten ROI berechnen "
+            "(Vorschau im Reiter „ELNES“; immer über ALLE Pixel der ROI "
+            "gemittelt, Fit-Signal des Modells). Modell = Auswahl unter 2.")
         self.btn_elnes.setEnabled(False)
         self.btn_elnes.clicked.connect(lambda: self._compute_elnes(False))
         r2.addWidget(self.btn_elnes)
@@ -208,10 +226,20 @@ class RoiTab(QWidget):
                            "(z. B. Pore vs. Matrix vs. Gesamte Karte).")
         btn_all.clicked.connect(lambda: self._compute_elnes(True))
         r2.addWidget(btn_all)
-        btn_clr = QPushButton("Kurven löschen")
-        btn_clr.clicked.connect(self._clear_elnes)
-        r2.addWidget(btn_clr)
         ve.addLayout(r2)
+        r3 = QHBoxLayout()
+        self.btn_elnes_hold = QPushButton("Festhalten")
+        self.btn_elnes_hold.setToolTip(
+            "Die aktuelle Vorschau (gestrichelt im Reiter „ELNES“) mit ihren "
+            "Einstellungen in die Liste übernehmen - wird mit der Session "
+            "gespeichert.")
+        self.btn_elnes_hold.setEnabled(False)
+        self.btn_elnes_hold.clicked.connect(self._hold_elnes)
+        r3.addWidget(self.btn_elnes_hold)
+        btn_clr = QPushButton("Vorschau verwerfen")
+        btn_clr.clicked.connect(self._clear_elnes)
+        r3.addWidget(btn_clr)
+        ve.addLayout(r3)
         self.lbl_elnes = QLabel("")
         self.lbl_elnes.setWordWrap(True)
         ve.addWidget(self.lbl_elnes)
@@ -388,6 +416,10 @@ class RoiTab(QWidget):
         self._panel_scroll.setWidgetResizable(True)
         self._panel_scroll.setWidget(self.panel)
         self.right_tabs.addTab(self._panel_scroll, "ROI-Karte")
+        self.elnes_panel = ElnesPanel(lambda: self.session, self.log,
+                                      elements_provider=self._model_elements)
+        self.elnes_panel.on_hold = self._after_elnes_hold
+        self.right_tabs.addTab(self.elnes_panel, "ELNES")
         split.addWidget(left)
         split.addWidget(self.right_tabs)
         split.setChildrenCollapsible(False)
@@ -601,6 +633,7 @@ class RoiTab(QWidget):
         for e in self._elnes:
             if e["roi"] == old:
                 e["roi"] = self._current
+        self.elnes_panel.refresh()
         if self._map_sel and self._map_sel[0] == old:
             self._map_sel = (self._current, self._map_sel[1])
         self._refresh_list(select=self._current)
@@ -623,6 +656,7 @@ class RoiTab(QWidget):
             return
         roimod.remove(self.session, r["name"])
         self._elnes = [e for e in self._elnes if e["roi"] != r["name"]]
+        self._plot_elnes()
         self.log(f"ROI „{r['name']}“ gelöscht.")
         self._current = None
         self._refresh_list()
@@ -898,6 +932,10 @@ class RoiTab(QWidget):
             self.log("Keine ROI vorhanden - erst eine ROI anlegen.")
             return
         method = self.elnes_method.currentData() or "model"
+        offsets = self._preedge_offsets() if method == "preedge" else None
+        if method == "preedge" and offsets is None:
+            self.log("Vorkanten-Fenster: Anfang muss vor dem Ende liegen.")
+            return
         small = [t for t in targets if roimod.n_pixels(
             roimod.get(self.session, t), self.session) < roimod.MIN_PIXELS_ELNES]
 
@@ -906,7 +944,8 @@ class RoiTab(QWidget):
             for t in targets:
                 try:
                     out.append(roimod.net_edge(self.session, t, model_name, cfg,
-                                               isolate, method))
+                                               isolate, method,
+                                               preedge_offsets=offsets))
                 except Exception as exc:  # noqa: BLE001
                     errors.append((t, str(exc)))
             return out, errors
@@ -915,10 +954,12 @@ class RoiTab(QWidget):
             out, errors = res
             for t, msg in errors:
                 self.log(f"Netto-Kante {isolate} für ROI „{t}“ fehlgeschlagen: {msg}")
+            from ..core import elnes as elmod
+            # Vorschau zeigt EIN Element (andere Elemente verwerfen).
+            self._elnes = [e for e in self._elnes if e["element"] == isolate]
             for r in out:
-                self._elnes = [e for e in self._elnes if not (
-                    e["roi"] == r["roi"] and e["model"] == r["model"]
-                    and e["element"] == r["element"] and e["method"] == r["method"])]
+                self._elnes = [e for e in self._elnes
+                               if elmod.key(e) != elmod.key(r)]
                 self._elnes.append(r)
                 snr = (f", S/N ≈ {r['snr']:.0f}" if r.get("snr") is not None
                        else "")
@@ -936,66 +977,52 @@ class RoiTab(QWidget):
                 "Fenster 0–30 eV nach dem Onset; Unterschiede zwischen Kurven "
                 "deutlich unterhalb 1/S/N sind nicht signifikant.")
             self._plot_elnes()
+            self.right_tabs.setCurrentWidget(self.elnes_panel)
 
         self.run_async(fn, on_done, f"Netto-Kante {isolate} "
                        f"({len(targets)} ROI) ...")
 
     def _clear_elnes(self) -> None:
+        """Vorschau verwerfen (festgehaltene Kurven bleiben)."""
         self._elnes = []
         self.lbl_elnes.setText("")
-        self._show_mean_preview()
+        self._plot_elnes()
 
     def _plot_elnes(self) -> None:
-        """Alle berechneten Netto-Kanten des gewaehlten Elements ueberlagern."""
-        from .edge_tools import element_edge_markers
+        """Vorschau (berechnete, noch nicht festgehaltene Kurven) im Reiter
+        „ELNES“ zeigen."""
+        self.elnes_panel.set_preview(self._elnes, self.lbl_elnes.text())
+        self.btn_elnes_hold.setEnabled(bool(self._elnes))
 
-        el = self.elnes_el.currentText()
-        curves = [e for e in self._elnes if e["element"] == el]
-        if not curves:
+    def _hold_elnes(self) -> None:
+        if not self._elnes:
             return
-        with_sub = self.chk_elnes_sub.isChecked()
-        series, colors, styles = [], [], []
-        models = {e["model"] for e in curves}
-        for e in curves:
-            tag = "Vorkante" if e["method"] == "preedge" else "Modell"
-            snr = f", S/N {e['snr']:.0f}" if e.get("snr") is not None else ""
-            mtxt = f" · {e['model']}" if len(models) > 1 else ""
-            ptxt = " · PCA" if e.get("source") == "pca" else ""
-            name = f"{e['roi']} ({e['n_pixels']} px{snr}){mtxt}{ptxt} · {tag}"
-            series.append((e["energy"], e["net"], f"Netto {el} · {name}"))
-            colors.append(e.get("color"))
-            styles.append("-")
-            if with_sub:
-                for key, lbl, ls in (("data", "Daten", "-"),
-                                     ("subtracted", "abgezogen", "--"),
-                                     ("background", "Untergrund", ":")):
-                    if e.get(key) is not None:
-                        series.append((e["energy"], e[key], f"{lbl} · {e['roi']}"))
-                        colors.append(e.get("color"))
-                        styles.append(ls)
-        self.canvas_mean.plot_xy_multi(series, xlabel="Energy loss (eV)",
-                                       ylabel="Intensitaet (a.u.)", markers=False)
-        for line, col, ls in zip(self.canvas_mean.ax.get_lines(), colors, styles):
-            if col:
-                line.set_color(col)
-            line.set_linestyle(ls)
-            if ls != "-" or not line.get_label().startswith("Netto"):
-                line.set_alpha(0.6)
-        spec = self.canvas_mean.current_spec()
-        if spec is not None:
-            spec["linestyles"] = styles
-        self.canvas_mean.ax.legend(fontsize=7)
-        self.canvas_mean.ax.axhline(0, color="0.6", lw=0.6)
-        onset = curves[-1]["onset"]
-        self.canvas_mean.ax.set_xlim(onset - 20, onset + 35)
-        try:
-            els = (self.get_quant_config(curves[-1]["model"]) or {}).get(
-                "elements") or [el]
-        except Exception:  # noqa: BLE001
-            els = [el]
-        self.canvas_mean.set_edge_markers(
-            element_edge_markers(els, all_subshells=True), True)
-        self.canvas_mean.autoscale_y_visible()
+        self.elnes_panel.set_preview(self._elnes)
+        self.elnes_panel.hold_preview()
+        self.right_tabs.setCurrentWidget(self.elnes_panel)
+
+    def _after_elnes_hold(self) -> None:
+        self._elnes = []
+        self.lbl_elnes.setText("")
+        self.btn_elnes_hold.setEnabled(False)
+
+    def _sync_preedge_enabled(self) -> None:
+        on = (self.elnes_method.currentData() or "model") == "preedge"
+        for w in (self.lbl_pre, self.pre_lo, self.pre_hi):
+            w.setEnabled(on)
+
+    def _preedge_offsets(self):
+        lo, hi = float(self.pre_lo.value()), float(self.pre_hi.value())
+        if lo >= hi:
+            return None
+        return [lo, hi]
+
+    def _model_elements(self, model_name):
+        if not model_name or not self.get_quant_config:
+            return None
+        if model_name not in self.session.model_names():
+            return None
+        return (self.get_quant_config(model_name) or {}).get("elements")
 
     # ------------------------------------------------------------------
     # Ergebnistabelle
@@ -1236,6 +1263,7 @@ class RoiTab(QWidget):
         self._refresh_model_combo()
         self.refresh_checks()
         self._refresh_table()
+        self.elnes_panel.refresh()      # Status „≠ Einstellungen“
 
     def refresh_checks(self) -> None:
         """Karten-Gegenproben aller Ergebnisse neu bestimmen - z. B. nachdem
@@ -1280,6 +1308,10 @@ class RoiTab(QWidget):
         self._current = None
         self._elnes = []
         self.lbl_elnes.setText("")
+        self.btn_elnes_hold.setEnabled(False)
+        self.session.elnes = []
+        self.elnes_panel.clear_preview()
+        self.elnes_panel.refresh()
         self._map_sel = None
         self.session.roi_maps = {}
         self.session.roi_session = None
@@ -1309,3 +1341,8 @@ class RoiTab(QWidget):
         self._map_sel = None
         self._sync_map_combo()
         self._replot()   # gespeicherte ROI-Karte wieder anzeigen
+        self._elnes = []
+        self.lbl_elnes.setText("")
+        self.btn_elnes_hold.setEnabled(False)
+        self.elnes_panel.clear_preview()
+        self.elnes_panel.refresh()
