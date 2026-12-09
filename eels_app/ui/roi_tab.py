@@ -852,7 +852,8 @@ class RoiTab(QWidget):
                 collection_angle=cfg.get("collection_angle"),
                 free_edge_onsets=cfg.get("free_edge_onsets"),
                 progress_cb=progress_cb, reference=cfg.get("reference"),
-                explicit=cfg.get("explicit"), source=cfg.get("source", "raw"))
+                explicit=cfg.get("explicit"), source=cfg.get("source", "raw"),
+                pre_edges_bg=bool(cfg.get("pre_edges_bg", False)))
             return roi, loc
 
         def on_done(res):

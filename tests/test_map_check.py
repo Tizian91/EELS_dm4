@@ -53,7 +53,7 @@ class TestFitSettings(unittest.TestCase):
         s = _session()
         calls = []
 
-        def fake_fitter(model, bg, edges):
+        def fake_fitter(model, bg, edges, **_kw):
             calls.append((list(bg), [list(e) for e in edges]))
             return lambda: None
 
@@ -401,3 +401,149 @@ class TestEdgeLabelStagger(unittest.TestCase):
         self.assertLess(ys[2], ys[1])
         self.assertEqual(ys[3], 0.98)          # weit weg -> wieder oben
         self.assertEqual(_staggered_label_y([], 10.0), [])
+
+
+class TestExplicitPreEdges(unittest.TestCase):
+    """Expliziter Fit: Kanten mit Onset vor dem Ende des Background-Fensters
+    (Mo-M4,5 vor 350-380 eV) bleiben im Kanten-Fit aus - kein Doppelzaehlen."""
+
+    def _model(self):
+        import hyperspy.api as hs
+        e = np.arange(200.0, 600.0, 0.5)
+        data = np.random.default_rng(2).poisson(
+            np.broadcast_to(5e9 * e ** -2.8, (e.size,))).astype(float)
+        s = hs.signals.Signal1D(data)
+        s.set_signal_type("EELS")
+        ax = s.axes_manager[-1]
+        ax.offset, ax.scale, ax.units = 200.0, 0.5, "eV"
+        s.set_microscope_parameters(beam_energy=300, convergence_angle=30,
+                                    collection_angle=40)
+        s.add_elements(("Mo", "N"))
+        return s.create_model(GOS="dft")
+
+    def test_pre_edges_off_and_retwinned(self):
+        m = self._model()
+        byname = {c.name: c for c in m}
+        fit = q._explicit_fitter(m, [350.0, 380.0], [[395.0, 470.0]])
+        self.assertEqual(sorted(fit.pre_edges), ["Mo_M4", "Mo_M5"])
+        self.assertEqual(fit.whole_elements, [])
+        self.assertIn("Mo_M5", q.explicit_fit_note(fit))
+        fit()
+        self.assertFalse(byname["Mo_M5"].active)
+        self.assertFalse(byname["Mo_M4"].active)
+        self.assertTrue(byname["Mo_M3"].active)
+        m3 = byname["Mo_M3"].intensity
+        self.assertIsNone(m3.twin)
+        self.assertTrue(m3.free)
+        self.assertIs(byname["Mo_M5"].intensity.twin, m3)
+        self.assertIs(byname["Mo_M2"].intensity.twin, m3)
+        # Karten: genau EINE Master-Intensitaet je Element (Mo, N)
+        maps = q._intensity_maps_from_model(m)
+        self.assertEqual(set(maps), {"Mo", "N"})
+        val = float(m3.value)
+        # Rueckbau (normaler Fit): alter Zustand, Wert bleibt erhalten
+        q._undo_explicit_pre_edges(m)
+        self.assertTrue(byname["Mo_M5"].active)
+        self.assertIsNone(byname["Mo_M5"].intensity.twin)
+        self.assertIs(byname["Mo_M3"].intensity.twin, byname["Mo_M5"].intensity)
+        self.assertAlmostEqual(float(byname["Mo_M5"].intensity.value), val)
+        self.assertAlmostEqual(float(byname["Mo_M3"].intensity.value), val)
+
+    def test_undo_after_reload_without_marker(self):
+        m = self._model()
+        byname = {c.name: c for c in m}
+        q._explicit_fitter(m, [350.0, 380.0], [[395.0, 470.0]])()
+        val = float(byname["Mo_M3"].intensity.value)
+        m._eels_explicit_undo = None             # wie nach dem Laden
+        q._undo_explicit_pre_edges(m)
+        self.assertTrue(all(c.active for c in m))
+        self.assertIsNone(byname["Mo_M5"].intensity.twin)
+        self.assertTrue(byname["Mo_M5"].intensity.free)
+        self.assertIs(byname["Mo_M3"].intensity.twin, byname["Mo_M5"].intensity)
+        self.assertAlmostEqual(float(byname["Mo_M5"].intensity.value), val)
+
+    def test_element_entirely_before_window_is_reported(self):
+        m = self._model()
+        fit = q._explicit_fitter(m, [420.0, 440.0], [[450.0, 550.0]])
+        # N-K (401) liegt komplett vor dem Fensterende -> Warnung, unveraendert
+        self.assertIn("N", fit.whole_elements)
+        self.assertIn("⚠ N", q.explicit_fit_note(fit))
+        self.assertTrue(next(c for c in m if c.name == "N_K").active)
+
+
+class TestPreEdgesSetting(unittest.TestCase):
+    """Einstellung „Kanten vor dem Bereich → Untergrund“ (pre_edges_bg)."""
+
+    def test_config_and_compare(self):
+        s = _session()
+        mi = s.get_model_instance("MoS")
+        self.assertFalse(q.config_from_model_instance(mi)["pre_edges_bg"])
+        mi.quant_params["pre_edges_bg"] = True
+        cfg = q.config_from_model_instance(mi)
+        self.assertTrue(cfg["pre_edges_bg"])
+        diff = q.fit_settings_differences(
+            q.fit_settings_canonical(cfg),
+            q.fit_settings_canonical(dict(cfg, pre_edges_bg=False)))
+        self.assertIn("Kanten vor Bereich → Untergrund", diff)
+
+    def test_template_fingerprint_unchanged_when_off(self):
+        from eels_app.core import model_template as mt
+        base = {"elements": ["Mo", "N"], "gos": "dft", "explicit": False,
+                "fit_ranges_text": "360-470"}
+        self.assertEqual(mt.fingerprint(base),
+                         mt.fingerprint(dict(base, pre_edges_bg=False)))
+        self.assertNotEqual(mt.fingerprint(base),
+                            mt.fingerprint(dict(base, pre_edges_bg=True)))
+
+    def test_auto_mode_switches_off_edges_before_range(self):
+        m = TestExplicitPreEdges()._model()
+        m.set_signal_range(360.0, 470.0)
+        note = q.apply_pre_edges_auto(m)
+        self.assertIn("Mo_M5", note)
+        self.assertIn("Beginn des Fit-Bereichs", note)
+        byname = {c.name: c for c in m}
+        self.assertFalse(byname["Mo_M5"].active)
+        self.assertIsNone(byname["Mo_M3"].intensity.twin)
+
+    def test_roi_fits_pass_setting(self):
+        s = _session()
+        rois.add(s, "A", 0, 0, 2, 2)
+        cfg = dict(q.config_from_model_instance(s.get_model_instance("MoS")),
+                   pre_edges_bg=True)
+        got = {}
+
+        def fake(*a, **k):
+            got.update(k)
+            raise RuntimeError("stop")
+
+        with mock.patch.object(q, "fit_roi", fake):
+            with self.assertRaises(RuntimeError):
+                rois.fit_spectrum(s, "A", "MoS", cfg)
+        self.assertTrue(got.get("pre_edges_bg"))
+        got.clear()
+        with mock.patch.object(q, "roi_net_edge", fake):
+            with self.assertRaises(RuntimeError):
+                rois.net_edge(s, "A", "MoS", cfg, "S", "model")
+        self.assertTrue(got.get("pre_edges_bg"))
+
+    def test_roi_model_fit_applies_setting(self):
+        calls = []
+        real = q.apply_pre_edges_auto
+
+        def spy(model):
+            calls.append(model)
+            return real(model)
+
+        s = _session()
+        with mock.patch.object(q, "apply_pre_edges_auto", spy), \
+                mock.patch.object(q, "model_composition",
+                                  lambda *a, **k: ({}, {})):
+            for flag in (False, True):
+                try:
+                    q._fit_roi_model(s, 0, 0, 2, 2, ["S"], gos="dft",
+                                     fit_ranges=[[150.0, 160.0]],
+                                     use_low_loss=False, method="fast",
+                                     pre_edges_bg=flag)
+                except Exception:  # noqa: BLE001 - Fit-Ergebnis egal
+                    pass
+        self.assertEqual(len(calls), 1)

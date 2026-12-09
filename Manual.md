@@ -369,6 +369,28 @@ Wechsle auf den Unter-Reiter **„Bereiche wählen"**:
     für den Start.)*
   - **Explizit** — getrennte Felder „Background-Bereich" und „Kanten-Bereiche"
     für volle Kontrolle (Untergrund wird separat gefittet und fixiert).
+    Siehe auch **„Kanten vor dem Bereich → Untergrund"** (unten).
+    > **Achtung bei N-K auf Mo-M₃,₂:** Liegt der Kanten-Bereich nur weit hinter
+    > den Onsets (z. B. 430–470 eV), sind N-K und Mo-M₃,₂ dort beide glatt
+    > abfallend und kaum zu trennen (N/Mo stark korreliert, auch negativ).
+    > Den Kanten-Bereich dann **ab den Onsets** wählen (z. B. 395–470 eV) und
+    > die ROI-/Mittelspektrum-Gegenprobe nutzen; bei Formabweichungen MLLS.
+- **„Kanten vor dem Bereich → Untergrund"** (Standard an für neue Modelle):
+  Kanten, deren **Onset vor dem Beginn des Fit-Bereichs** (Automatik) bzw.
+  **vor dem Ende des Background-Bereichs** (explizit) liegt — z. B. Mo-M₄,₅
+  bei 227 eV in einem Fit ab 360 eV —, stecken nur noch mit ihrem glatten
+  Ausläufer im Bereich. Der ist vom Power-Law praktisch nicht zu
+  unterscheiden: Ohne die Option scheitert der smart_fit („maxfev = 1000",
+  „Covariance … could not be estimated") bzw. der explizite Fit zählt den
+  Ausläufer doppelt. Mit der Option bleiben diese Kanten **aus** (ihr
+  Ausläufer gehört zum Untergrund), die gemeinsame Intensität des Elements
+  trägt seine **nächste Kante** (hier Mo-M₃; Karten bleiben richtig). Das
+  Protokoll nennt die betroffenen Kanten („Im Untergrund …"). Liegen **alle**
+  Kanten eines Elements vor dem Bereich, kommt eine ⚠-Warnung — dann den
+  Bereich früher beginnen lassen. Die Einstellung gehört zum Modell (Vorlage,
+  Fingerabdruck, Karten-Gegenprobe) und gilt **auch für ROI-Fit, ELNES und
+  ROI-Pixelkarte**. Modelle und Vorlagen aus älteren Versionen haben sie
+  **aus** (unverändertes Ergebnis); zum Umstellen anhaken und neu fitten.
 - **Fit-Signal**: **Roh** (Standard, empfohlen) oder **PCA-entrauscht**. Nur aktiv,
   wenn ein PCA-Signal vorliegt (§3b). Auf PCA zu fitten ist **umstritten**: es kann
   schwache Kanten wegdrücken und macht die Fehlerbalken (σ) zu klein. Für den

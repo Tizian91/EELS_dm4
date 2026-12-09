@@ -580,7 +580,8 @@ def fit_spectrum(session: EELSSession, roi_name: str, model_name: str,
         collection_angle=cfg.get("collection_angle"),
         free_edge_onsets=cfg.get("free_edge_onsets"),
         reference=cfg.get("reference"), with_background=True,
-        explicit=cfg.get("explicit"), source=cfg.get("source", "raw"), **extra)
+        explicit=cfg.get("explicit"), source=cfg.get("source", "raw"),
+        pre_edges_bg=bool(cfg.get("pre_edges_bg", False)), **extra)
     check = map_check(session, roi_name, model_name, cfg, comp, comp_std)
     fp, tpl = _settings_fingerprint(session, model_name)
     result = {
@@ -676,6 +677,7 @@ def net_edge(session: EELSSession, roi_name: str, model_name: str,
         free_edge_onsets=cfg.get("free_edge_onsets"),
         reference=cfg.get("reference"), with_background=True,
         explicit=cfg.get("explicit"), source=cfg.get("source", "raw"),
+        pre_edges_bg=bool(cfg.get("pre_edges_bg", False)),
         preedge_offsets=preedge_offsets if net_method == "preedge" else None,
         **extra)
     energy = np.asarray(net.axes_manager.signal_axes[0].axis, dtype=float)

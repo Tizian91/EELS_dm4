@@ -196,6 +196,17 @@ class QuantTab(QWidget):
         self.chk_fine.setChecked(False)
         self.chk_fine.setToolTip("Stark verlangsamt (ca. 17x). Fuer at%-Karten "
                                  "nicht noetig - nur fuer ELNES-Form/Einzelpixel.")
+        self.chk_pre_bg = QCheckBox("Kanten vor dem Bereich → Untergrund")
+        self.chk_pre_bg.setChecked(True)
+        self.chk_pre_bg.setToolTip(
+            "Kanten, deren Onset VOR dem Beginn des Fit-Bereichs (Automatik) "
+            "bzw. vor dem Ende des Background-Bereichs (explizit) liegt - z. B. "
+            "Mo-M4,5 (227 eV) bei einem Fit ab 360 eV -, bleiben aus: ihr "
+            "Ausläufer steckt im Power-Law. Die gemeinsame Intensität des "
+            "Elements trägt dann seine nächste Kante (Mo-M3).\n"
+            "Ohne diese Option sind Ausläufer und Power-Law kaum trennbar "
+            "(maxfev, keine Kovarianz) bzw. doppelt gezählt.\n"
+            "Gilt auch für ROI-Fit, ELNES und ROI-Pixelkarte.")
         self.chk_free_onsets = QCheckBox("Kantenenergien kalibrieren")
         self.chk_free_onsets.setChecked(False)
         self.chk_free_onsets.setToolTip(
@@ -295,6 +306,7 @@ class QuantTab(QWidget):
         f3.addRow("GOS", self.gos)
         f3.addRow(self.chk_lowloss)
         f3.addRow(self.chk_fine)
+        f3.addRow(self.chk_pre_bg)
         f3.addRow(onset_row)
         f3.addRow(mlls_row)
         f3.addRow(self.lbl_mlls)
@@ -817,6 +829,7 @@ class QuantTab(QWidget):
             "collection_angle": coll,
             "source_signal": source,
             "mlls": reference is not None,
+            "pre_edges_bg": self.chk_pre_bg.isChecked(),
         }
         # Nur-Fit-Elemente auch als Attribut am Modell fuehren (konsistent mit
         # quant_params) - sonst liest quant_config() fuer nicht-aktive Modelle
@@ -876,16 +889,20 @@ class QuantTab(QWidget):
                     f"(den ersten Bereich {qt.format_ranges(bg[:1])}). Die "
                     "weiteren Background-Bereiche werden ignoriert.")
 
+            pre_bg = self.chk_pre_bg.isChecked()
+
             def fn(progress_cb=None):
                 qt.fit_explicit(self.session, bg_range=bg[0], edge_ranges=edges,
-                                whole_map=whole, progress_cb=progress_cb)
+                                whole_map=whole, progress_cb=progress_cb,
+                                pre_edges_bg=pre_bg)
                 return self._fit_preview(whole)
         else:
             method = "smart" if self.method.currentIndex() == 0 else "fast"
+            pre_bg = self.chk_pre_bg.isChecked()
 
             def fn(progress_cb=None):
                 qt.fit_model(self.session, whole_map=whole, method=method,
-                             progress_cb=progress_cb)
+                             progress_cb=progress_cb, pre_edges_bg=pre_bg)
                 return self._fit_preview(whole)
 
         def on_done(result):
@@ -1606,6 +1623,7 @@ class QuantTab(QWidget):
             "reference": self._mlls_reference(),
             "source": ("pca" if self.fit_source.currentIndex() == 1
                        and self.session.has_hl_pca() else "raw"),
+            "pre_edges_bg": self.chk_pre_bg.isChecked(),
         }
 
     # ------------------------------------------------------------------
@@ -1944,11 +1962,13 @@ class QuantTab(QWidget):
                                  "Kanten-Bereich fehlt.")
             qt.fit_explicit(self.session, bg_range=bg[0], edge_ranges=edges,
                             whole_map=whole,
-                            progress_cb=progress_cb if whole else None)
+                            progress_cb=progress_cb if whole else None,
+                            pre_edges_bg=bool(p.get("pre_edges_bg", False)))
             return (f"explizit (Untergrund {qt.format_ranges(bg[:1])}, "
                     f"Kanten {qt.format_ranges(edges)} eV)")
         qt.fit_model(self.session, whole_map=whole, method=method,
-                     progress_cb=progress_cb if whole else None)
+                     progress_cb=progress_cb if whole else None,
+                     pre_edges_bg=bool(p.get("pre_edges_bg", False)))
         return f"automatisch ({method})"
 
     def _apply_edges(self) -> None:
@@ -2364,6 +2384,7 @@ class QuantTab(QWidget):
             "convergence_angle": conv, "collection_angle": coll,
             "calibration": cal, "source_signal": source,
             "mlls": self._mlls_reference() is not None,
+            "pre_edges_bg": self.chk_pre_bg.isChecked(),
         }
         return {
             "reference": self._mlls_reference(),
@@ -2685,6 +2706,7 @@ class QuantTab(QWidget):
             "mlls": self._mlls_reference() is not None,
             "source_signal": ("pca" if self.fit_source.currentIndex() == 1
                               else "raw"),
+            "pre_edges_bg": self.chk_pre_bg.isChecked(),
             **({"template": (mi.quant_params or {})["template"]}
                if (mi.quant_params or {}).get("template") else {}),
         }
@@ -2708,6 +2730,9 @@ class QuantTab(QWidget):
         # Modell / GOS / Feinstruktur
         self.gos.setCurrentText(p.get("gos", "dft"))
         self.chk_fine.setChecked(bool(p.get("fine_structure", False)))
+        # Fehlt der Schluessel (Modell/Vorlage aus aelterer Version): altes
+        # Verhalten (aus), damit gespeicherte Ergebnisse reproduzierbar bleiben.
+        self.chk_pre_bg.setChecked(bool(p.get("pre_edges_bg", False)))
         self.chk_lowloss.setChecked(bool(p.get("use_low_loss", True)))
         self._set_onset_delta(p.get("free_edge_onsets"))
         self.mode.setCurrentIndex(1 if p.get("explicit") else 0)
@@ -2770,6 +2795,7 @@ class QuantTab(QWidget):
                               else "raw"),
             "mlls": self.chk_mlls.isChecked(),
             "calibration": self._calibration(),
+            "pre_edges_bg": self.chk_pre_bg.isChecked(),
         }
 
     def _template_info(self):
@@ -2784,7 +2810,7 @@ class QuantTab(QWidget):
         for w in (self.gos, self.method, self.mode, self.fit_source):
             w.currentIndexChanged.connect(upd)
         for w in (self.chk_fine, self.chk_lowloss, self.chk_mlls,
-                  self.chk_free_onsets, self.chk_cal_apply):
+                  self.chk_free_onsets, self.chk_cal_apply, self.chk_pre_bg):
             w.toggled.connect(upd)
         for w in (self.beam, self.conv, self.coll, self.spin_onset_delta):
             w.valueChanged.connect(upd)
@@ -2954,6 +2980,7 @@ class QuantTab(QWidget):
         self.edge_ranges.setText("")
         self.ref_edit.setText("")
         self.chk_fine.setChecked(False)
+        self.chk_pre_bg.setChecked(True)
         self.chk_lowloss.setChecked(True)
         self._set_onset_delta(None)
         self.lbl_k.setText("k-Faktoren: -")

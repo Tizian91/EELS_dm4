@@ -354,14 +354,135 @@ def _ensure_background_active(session: EELSSession, model: Any) -> None:
                         + " waren faelschlich frei - wieder fixiert.")
 
 
-def _explicit_fitter(model: Any, bg: List[float], edges: List[List[float]]):
+def _explicit_pre_edges(model: Any, bg_end: float):
+    """Kanten-Umbau fuer den expliziten Fit (einmal je Modell und Fenster).
+
+    Kanten, deren Onset VOR dem Ende des Background-Fensters liegt (z. B.
+    Mo-M4,5 bei 227 eV vor einem Fenster 350-380 eV), stecken mit ihrem
+    Auslaeufer bereits im PowerLaw aus Schritt 1. Im Kanten-Fit (Schritt 2)
+    muessen sie AUS bleiben - sonst wird ihr Auslaeufer doppelt gezaehlt und die
+    gemeinsame Intensitaet des Elements (exspy koppelt alle Unterschalen per
+    Twin) unphysikalisch (Modell im Background-Fenster ueber/unter den Daten).
+
+    Liegt der Twin-Master (die Kante mit der freien Intensitaet) unter diesen
+    Kanten, wird die erste verbleibende Kante des Elements neuer Master; die
+    abgeschalteten haengen per Twin daran (gleiche Intensitaet, Karten bleiben
+    richtig). Elemente, deren Kanten ALLE vor dem Fensterende liegen, bleiben
+    unveraendert (sie lassen sich so nicht fitten -> Warnung).
+
+    Rueckgabe ``(pre_edges, whole_elements)``. Der Umbau wird am Modell
+    vermerkt und von :func:`_undo_explicit_pre_edges` (normaler Fit)
+    zurueckgenommen.
+    """
+    _undo_explicit_pre_edges(model)
+    groups: Dict[str, List[Any]] = {}
+    for comp in model:
+        if (hasattr(comp, "element") and hasattr(comp, "subshell")
+                and hasattr(comp, "onset_energy")
+                and not getattr(comp, "isbackground", False)):
+            groups.setdefault(comp.element, []).append(comp)
+    pre, whole, undo = [], [], []
+    for el, comps in groups.items():
+        before = [c for c in comps if float(c.onset_energy.value) < float(bg_end)]
+        if not before:
+            continue
+        rest = [c for c in comps if c not in before]
+        if not rest:
+            whole.append(el)
+            continue
+        master = next((c for c in comps
+                       if getattr(c.intensity, "twin", None) is None), None)
+        state = [(c, c.intensity.twin, c.intensity.free, c.active) for c in comps]
+        undo.append(state)
+        if master is not None and master in before:
+            new = rest[0]
+            val = float(master.intensity.value)
+            new.intensity.twin = None
+            new.intensity.free = True
+            new.intensity.value = val
+            for c in comps:
+                if c is not new:
+                    c.intensity.twin = new.intensity
+        for c in before:
+            c.active = False
+        pre.extend(before)
+    model._eels_explicit_undo = undo
+    return pre, whole
+
+
+def _undo_explicit_pre_edges(model: Any) -> None:
+    """Kanten-Umbau aus :func:`_explicit_pre_edges` zuruecknehmen (Twins,
+    Frei-Status und Aktiv-Zustand wie vorher; Intensitaet bleibt erhalten)."""
+    undo = getattr(model, "_eels_explicit_undo", None)
+    if not undo:
+        _undo_explicit_restored(model)
+        return
+    for state in undo:
+        # aktuellen (gefitteten) Wert der Element-Intensitaet uebernehmen
+        cur = next((c for c, *_ in state
+                    if getattr(c.intensity, "twin", None) is None), None)
+        val = float(cur.intensity.value) if cur is not None else None
+        for c, twin, free, active in state:
+            c.intensity.twin = None
+        for c, twin, free, active in state:
+            if twin is None and val is not None:
+                c.intensity.value = val
+            c.intensity.free = free
+            c.active = active
+        for c, twin, free, active in state:
+            c.intensity.twin = twin
+    model._eels_explicit_undo = None
+
+
+def _undo_explicit_restored(model: Any) -> None:
+    """Rueckbau ohne Vermerk (Modell aus einer gespeicherten Session): Kanten
+    bleiben sonst nirgends dauerhaft aus - ist eine Kante eines Elements
+    inaktiv, stammt das aus dem expliziten Fit. Dann wieder: alle aktiv, die
+    erste Kante des Elements (Modell-Reihenfolge, wie exspy) traegt die freie
+    Intensitaet, die uebrigen haengen per Twin daran."""
+    groups: Dict[str, List[Any]] = {}
+    for comp in model:
+        if (hasattr(comp, "element") and hasattr(comp, "subshell")
+                and not getattr(comp, "isbackground", False)):
+            groups.setdefault(comp.element, []).append(comp)
+    for comps in groups.values():
+        if all(c.active for c in comps) or len(comps) < 2:
+            continue
+        cur = next((c for c in comps
+                    if getattr(c.intensity, "twin", None) is None), None)
+        val = float(cur.intensity.value) if cur is not None else None
+        for c in comps:
+            c.intensity.twin = None
+        first = comps[0]
+        if val is not None:
+            first.intensity.value = val
+        first.intensity.free = True
+        for c in comps:
+            c.active = True
+            if c is not first:
+                c.intensity.free = False
+                c.intensity.twin = first.intensity
+
+
+def _explicit_fitter(model: Any, bg: List[float], edges: List[List[float]],
+                     pre_edges_bg: bool = True):
     """Zwei-Schritt-Fit EINES Spektrums (aktuelles Pixel) als Funktion.
 
     1. PowerLaw-Untergrund NUR in ``bg`` (Kanten aus), 2. Untergrund fixieren
     und Kanten in ``edges`` fitten, 3. Untergrund wieder freigeben. Gemeinsam
     genutzt von Karten-Fit (:func:`fit_explicit`), ROI-Mittelspektrum und
     ROI-Karte - damit alle exakt gleich rechnen.
+
+    Kanten mit Onset vor dem Ende von ``bg`` bleiben im Kanten-Fit aus (ihr
+    Auslaeufer ist Teil des Untergrunds), s. :func:`_explicit_pre_edges`. Die
+    Funktion traegt ``pre_edges`` (Namen) und ``whole_elements`` als Attribute.
     """
+    if pre_edges_bg:
+        pre, whole = _explicit_pre_edges(model, bg[1])
+    else:
+        _undo_explicit_pre_edges(model)
+        pre, whole = [], []
+    pre_set = set(id(c) for c in pre)
     # Freie Untergrund-Parameter EINMAL festhalten (PowerLaw: nur A, r) und
     # nach jedem Pixel genau diese wiederherstellen. NICHT set_parameters_free():
     # das gibt auch origin/left_cutoff frei -> ab Pixel 2 entarteter Untergrund-
@@ -388,8 +509,11 @@ def _explicit_fitter(model: Any, bg: List[float], edges: List[List[float]]):
         model.fit()
         for comp in _bg_comps():
             comp.set_parameters_not_free()  # Untergrund fixieren
-        # 2. Kanten auf ihren Bereichen
+        # 2. Kanten auf ihren Bereichen (Kanten vor dem Fensterende bleiben aus)
         model.enable_edges()
+        for comp in model:
+            if id(comp) in pre_set:
+                comp.active = False
         model.set_signal_range(edges[0][0], edges[0][1])
         for a, b in edges[1:]:
             model.add_signal_range(a, b)
@@ -398,7 +522,53 @@ def _explicit_fitter(model: Any, bg: List[float], edges: List[List[float]]):
         for p, was_free in bg_free:
             p.free = was_free
 
+    fit_one.pre_edges = [c.name for c in pre]
+    fit_one.whole_elements = list(whole)
     return fit_one
+
+
+def _fit_range_start(model: Any) -> Optional[float]:
+    """Energie des ersten aktiven Kanals (Beginn des Fit-Bereichs)."""
+    try:
+        axis = np.asarray(model.axis.axis, dtype=float)
+        sw = np.asarray(model._channel_switches, dtype=bool)
+        return float(axis[sw][0]) if sw.any() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def apply_pre_edges_auto(model: Any) -> str:
+    """Automatik-Modus: Kanten mit Onset VOR dem Beginn des Fit-Bereichs
+    gehoeren zum Untergrund (s. :func:`_explicit_pre_edges`). Gibt den
+    Log-Text zurueck ('' wenn nichts umgebaut wurde)."""
+    start = _fit_range_start(model)
+    if start is None:
+        return ""
+    pre, whole = _explicit_pre_edges(model, start)
+
+    class _Info:
+        pass
+    info = _Info()
+    info.pre_edges = [c.name for c in pre]
+    info.whole_elements = list(whole)
+    return explicit_fit_note(info).replace("Background-Fensters",
+                                           "Fit-Bereichs").replace(
+        "Ende des Fit-Bereichs", "Beginn des Fit-Bereichs")
+
+
+def explicit_fit_note(fit_one: Any) -> str:
+    """Log-Text zum Kanten-Umbau des expliziten Fits ('' wenn keiner)."""
+    out = []
+    pre = getattr(fit_one, "pre_edges", None) or []
+    whole = getattr(fit_one, "whole_elements", None) or []
+    if pre:
+        out.append("Im Untergrund (Onset vor Ende des Background-Fensters, im "
+                   "Kanten-Fit aus): " + ", ".join(pre) + ".")
+    if whole:
+        out.append("⚠ " + ", ".join(whole) + ": alle Kanten liegen vor dem Ende "
+                   "des Background-Fensters - so nicht sinnvoll fitbar "
+                   "(Background-Fenster vor diese Kanten legen).")
+    return " ".join(out)
 
 
 def fit_signal(session: EELSSession, source: Optional[str] = "raw"):
@@ -462,6 +632,7 @@ def config_from_model_instance(mi: Any) -> Dict[str, Any]:
         "reference": (getattr(mi, "mlls_reference", None)
                       if p.get("mlls") else None),
         "source": model_source(mi),
+        "pre_edges_bg": bool(p.get("pre_edges_bg", False)),
     }
 
 
@@ -475,6 +646,7 @@ FIT_SETTING_LABELS = {
     "collection_angle": "Kollektionswinkel",
     "free_edge_onsets": "Kantenenergien kalibrieren", "mlls": "MLLS-Referenz",
     "source": "Fit-Signal (Roh/PCA)",
+    "pre_edges_bg": "Kanten vor Bereich → Untergrund",
 }
 
 
@@ -505,6 +677,7 @@ def fit_settings_canonical(cfg: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "elements": sorted(cfg.get("elements") or []),
         "source": "pca" if cfg.get("source") == "pca" else "raw",
+        "pre_edges_bg": bool(cfg.get("pre_edges_bg", False)),
         "exclude": sorted(cfg.get("exclude") or []),
         "gos": str(cfg.get("gos") or "dft").lower(),
         "fit_ranges": sorted(rng(cfg.get("fit_ranges"))),
@@ -577,8 +750,12 @@ def fit_explicit(
     edge_ranges: List[List[float]],
     whole_map: bool = True,
     progress_cb: Optional[Any] = None,
+    pre_edges_bg: bool = False,
 ) -> Any:
     """Expliziter Zwei-Schritt-Fit (klassische Fenster-Logik) pro Pixel.
+
+    ``pre_edges_bg``: Kanten mit Onset vor dem Ende des Background-Fensters
+    bleiben im Kanten-Fit aus (Auslaeufer = Untergrund).
 
     1. PowerLaw-Untergrund NUR im ``bg_range`` fitten (Kanten aus).
     2. Untergrund fixieren, Kanten in ``edge_ranges`` fitten.
@@ -600,7 +777,10 @@ def fit_explicit(
     bg = bg[0]
 
     _ensure_background_active(session, model)
-    fit_one = _explicit_fitter(model, bg, edges)
+    fit_one = _explicit_fitter(model, bg, edges, pre_edges_bg=pre_edges_bg)
+    note = explicit_fit_note(fit_one)
+    if note:
+        session.add_log(note)
 
     # Eigene Bereichsauswahl (aus build_model) sichern und am Ende wieder
     # herstellen - der Fit setzt sie auf die Kanten-Fenster um.
@@ -684,8 +864,13 @@ def fit_model(
     whole_map: bool = True,
     method: str = "smart",
     progress_cb: Optional[Any] = None,
+    pre_edges_bg: bool = False,
 ) -> Any:
     """Fittet das Modell.
+
+    ``pre_edges_bg``: Kanten mit Onset vor dem Beginn des Fit-Bereichs
+    bleiben aus (ihr Auslaeufer gehoert zum Untergrund), s.
+    :func:`apply_pre_edges_auto`.
 
     Parameters
     ----------
@@ -705,9 +890,14 @@ def fit_model(
         raise ValueError("Kein Modell vorhanden - bitte zuerst Modell erstellen.")
 
     model = session.model
+    _undo_explicit_pre_edges(model)    # Umbau eines frueheren Fits
     _ensure_background_active(session, model)
     fit_once = (lambda: model.smart_fit()) if method == "smart" else (lambda: model.fit())
     from . import mlls
+    if pre_edges_bg and not mlls.reference_components(model):
+        note = apply_pre_edges_auto(model)
+        if note:
+            session.add_log(note)
     if mlls.reference_components(model):
         # MLLS: eigene Startwerte (ganze Karte bzw. Pixel) + einfacher Fit;
         # smart_fit wuerde den Untergrund quer durch die Referenzkanten fitten.
@@ -1162,7 +1352,7 @@ def fit_roi_maps(session: EELSSession, x0, y0, x1, y1, elements: List[str],
                  free_edge_onsets: Optional[float] = None,
                  progress_cb: Optional[Any] = None,
                  reference: Any = None, explicit: Any = None,
-                 source: Optional[str] = "raw"):
+                 source: Optional[str] = "raw", pre_edges_bg: bool = False):
     """Fittet NUR ein ROI-Rechteck pixelweise (eigenes Modell auf dem Ausschnitt).
 
     ``source="pca"``: auf dem PCA-entrauschten Signal (wie ein PCA-Modell auf
@@ -1250,11 +1440,18 @@ def fit_roi_maps(session: EELSSession, x0, y0, x1, y1, elements: List[str],
     win = _explicit_windows(hl, explicit) if reference is None else None
     saved = model._channel_switches.copy()
     if win is not None:
-        fit_once = _explicit_fitter(model, *win)
+        fit_once = _explicit_fitter(model, *win, pre_edges_bg=pre_edges_bg)
         method = "explicit"
+        note = explicit_fit_note(fit_once)
+        if note:
+            session.add_log("ROI-Karte: " + note)
     elif method == "mlls":
         fit_once = (lambda: mlls.fit_once(model))
     else:
+        if pre_edges_bg:
+            note = apply_pre_edges_auto(model)
+            if note:
+                session.add_log("ROI-Karte: " + note)
         fit_once = (model.smart_fit if method == "smart" else model.fit)
     am = model.axes_manager
     total = int(am.navigation_size)
@@ -1338,7 +1535,7 @@ def fit_roi(session: EELSSession, x0, y0, x1, y1, elements: List[str],
             reference: Any = None,
             with_background: bool = False,
             mask: Any = "roi", explicit: Any = None,
-            source: Optional[str] = "raw"):
+            source: Optional[str] = "raw", pre_edges_bg: bool = False):
     """Fittet das ueber ein ROI gemittelte HL-Spektrum und liefert die at%.
 
     ``mask``: ``"roi"`` (Standard) = Rechteck x0..y1; sonst Bool-Maske ueber
@@ -1358,7 +1555,8 @@ def fit_roi(session: EELSSession, x0, y0, x1, y1, elements: List[str],
         fine_structure=fine_structure, use_low_loss=use_low_loss, method=method,
         beam_energy=beam_energy, convergence_angle=convergence_angle,
         collection_angle=collection_angle, free_edge_onsets=free_edge_onsets,
-        reference=reference, mask=mask, explicit=explicit, source=source)
+        reference=reference, mask=mask, explicit=explicit, source=source,
+        pre_edges_bg=pre_edges_bg)
     comp, comp_std = model_composition(model, exclude=exclude, k_factors=k_factors)
     model_sig = _model_as_signal(model)
     model_sig.metadata.General.title = "Modell (ROI)"
@@ -1535,7 +1733,8 @@ def _fit_roi_model(session: EELSSession, x0, y0, x1, y1, elements: List[str],
                    collection_angle: Optional[float] = None,
                    free_edge_onsets: Optional[float] = None,
                    reference: Any = None, mask: Any = "roi",
-                   explicit: Any = None, source: Optional[str] = "raw"):
+                   explicit: Any = None, source: Optional[str] = "raw",
+                   pre_edges_bg: bool = False):
     """Baut + fittet ein Modell auf dem ROI-Mittelspektrum -> ``(model, hl_mean)``.
 
     ``source="pca"``: Mittel des PCA-entrauschten Signals (wie der Karten-Fit
@@ -1625,10 +1824,18 @@ def _fit_roi_model(session: EELSSession, x0, y0, x1, y1, elements: List[str],
     if win is not None:
         saved = model._channel_switches.copy()
         try:
-            _explicit_fitter(model, *win)()
+            fit_one = _explicit_fitter(model, *win, pre_edges_bg=pre_edges_bg)
+            fit_one()
+            note = explicit_fit_note(fit_one)
+            if note:
+                session.add_log("ROI-Fit: " + note)
         finally:
             model._channel_switches = saved   # Anzeige: alle Fit-Bereiche
         return model, hl
+    if pre_edges_bg:
+        note = apply_pre_edges_auto(model)
+        if note:
+            session.add_log("ROI-Fit: " + note)
     (model.smart_fit if normalize_method(method) == "smart" else model.fit)()
     return model, hl
 

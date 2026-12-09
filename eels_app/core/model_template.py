@@ -29,6 +29,7 @@ SETTING_KEYS = (
     "free_edge_onsets", "explicit", "fit_ranges_text", "bg_range_text",
     "edge_ranges_text", "method", "beam_energy", "convergence_angle",
     "collection_angle", "source_signal", "mlls", "calibration",
+    "pre_edges_bg",
 )
 
 # Lesbare Namen fuer Abweichungs-Meldungen.
@@ -42,6 +43,7 @@ LABELS = {
     "beam_energy": "Strahlenergie", "convergence_angle": "Konvergenzwinkel",
     "collection_angle": "Kollektionswinkel", "source_signal": "Fit-Signal",
     "mlls": "MLLS-Referenz", "calibration": "Kalibrierung (k-Faktoren)",
+    "pre_edges_bg": "Kanten vor Bereich → Untergrund",
 }
 
 # Kalibrier-Eintraege, die zum Modell gehoeren (nicht Anzeige).
@@ -108,6 +110,10 @@ def canonical(settings: Dict[str, Any]) -> Dict[str, Any]:
                          sorted((cal.get("k_factors") or {}).items())}
                         if cal_on else None),
     }
+    # Nur wenn an: aeltere Vorlagen/Modelle (ohne den Schluessel = aus)
+    # behalten ihren Fingerabdruck.
+    if bool(s.get("pre_edges_bg", False)):
+        canon["pre_edges_bg"] = True
     # Nur die Bereiche des aktiven Modus zaehlen.
     if explicit:
         canon["bg_range"] = _ranges(s.get("bg_range_text"))

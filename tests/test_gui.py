@@ -404,6 +404,22 @@ class TestGuiBuild(unittest.TestCase):
         dlg.close()
         self.assertFalse(self.win.inspect_tab.chk_bg.isChecked())  # Standard aus
 
+    def test_pre_edges_setting_roundtrip(self):
+        qt_ = self.win.quant_tab
+        qt_.chk_pre_bg.setChecked(False)
+        self.assertFalse(qt_.quant_config()["pre_edges_bg"])
+        qt_.chk_pre_bg.setChecked(True)
+        self.assertTrue(qt_.quant_config()["pre_edges_bg"])
+        self.assertTrue(qt_._ui_settings()["pre_edges_bg"])
+        qt_._save_ui_to_model()
+        mi = qt_.session.get_model_instance()
+        self.assertTrue(mi.quant_params["pre_edges_bg"])
+        # Modell ohne den Schluessel (aeltere Version) -> aus
+        mi.quant_params.pop("pre_edges_bg")
+        qt_._load_ui_from_model()
+        self.assertFalse(qt_.chk_pre_bg.isChecked())
+        qt_.chk_pre_bg.setChecked(True)
+
     def test_roi_tab_lists_models_created_after_load(self):
         # Modelle, die NACH dem Laden entstehen (Vorlage / 'Modell erstellen'),
         # muessen beim Wechsel in den ROI-Reiter in der Auswahl stehen - auch
