@@ -651,6 +651,14 @@ class QuantTab(QWidget):
             "Nutzt die aktive Vakuum-Maske.")
         btn_corr.clicked.connect(self._open_correlation)
         row.addWidget(btn_corr)
+        btn_win = QPushButton("Fensterkarte …")
+        btn_win.setToolTip(
+            "Klassische Zwei-Fenster-Karte OHNE Modell-Fit: Power-Law im "
+            "Vorkanten-Fenster abziehen, Integrations-Fenster aufsummieren. "
+            "Schnelle Gegenprobe - warnt, wenn weitere Kanten in den Fenstern "
+            "liegen (z. B. Mo-M2,3 unter N-K).")
+        btn_win.clicked.connect(self._open_window_map)
+        row.addWidget(btn_win)
         btn_excl = QPushButton("Pixel ausschließen …")
         btn_excl.setToolTip(EXCLUSION_TOOLTIP)
         btn_excl.clicked.connect(
@@ -2017,6 +2025,20 @@ class QuantTab(QWidget):
             self.session, maps, kind,
             mask=self._compute_mask(), parent=self)
         self._corr_dialog.show()
+
+    def _open_window_map(self) -> None:
+        if not self.session.has_hl:
+            self._warn("Kein High-Loss-Signal geladen.")
+            return
+        if self.is_busy():
+            return
+        from .window_map_dialog import WindowMapDialog
+        # Referenz halten (nicht-modal), sonst GC.
+        self._win_dialog = WindowMapDialog(
+            self.session, self.current_elements(), self.log, parent=self)
+        if getattr(self, "open_exclusion", None):
+            self._win_dialog.panel.open_exclusion = self.open_exclusion
+        self._win_dialog.show()
 
     def _exclusion_keep(self):
         """Behalten-Maske aus dem Pixel-Ausschluss (volles SI) oder None."""
