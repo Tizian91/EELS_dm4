@@ -277,6 +277,35 @@ verwalten die Liste. Alle folgenden Schritte (Elemente, Fit, Karten) beziehen
 sich immer auf das **aktive** Modell. Andere Reiter (Pixel-Inspektor, Kombinieren,
 Übersicht) können gezielt ein bestimmtes Modell lesen, ohne das aktive zu ändern.
 
+### Modell-Vorlagen: dasselbe Modell für alle Proben
+
+Damit verschiedene Proben **nachweislich mit identischen Einstellungen**
+ausgewertet werden, lässt sich ein Modell als **Vorlage** speichern
+(`*.eelsmodel.json`) und in jeder anderen Session wieder laden.
+
+- **„Vorlage speichern …"** — sichert alles, was das Ergebnis beeinflusst:
+  Elemente und Nur-Fit-Elemente, GOS, Low-Loss, Feinstruktur, Kantenenergie-
+  Kalibrierung, Bereichs-Modus mit allen Bereichen, Fit-Methode, Fit-Signal
+  (Roh/PCA), eingetragene Mikroskop-Werte und die k-Faktor-Kalibrierung.
+  **Nicht** enthalten: Daten, Karten, Anzeige-Einstellungen und ein
+  MLLS-Referenzspektrum (das separat über „Exportieren/Laden" läuft).
+- **„Vorlage laden …"** — füllt alle Felder. Hat das aktive Modell schon
+  Ergebnisse, wird ein **neues Modell** mit dem Namen der Vorlage angelegt;
+  bestehende Fits werden nie überschrieben. Danach **„Modell erstellen"** und fitten.
+- **Fingerabdruck:** Jede Vorlage hat eine 12-stellige Kennung, berechnet aus den
+  Einstellungen selbst. Die Zeile unter den Knöpfen zeigt laufend an, ob die
+  aktuellen Felder **noch exakt der Vorlage entsprechen** (grün ✓) oder davon
+  **abweichen** (orange, mit Namen der geänderten Einstellung). Rein kosmetische
+  Unterschiede (Leerzeichen, Reihenfolge der Elemente) ändern ihn nicht.
+- Beim **„Modell erstellen"** wird Vorlage, Fingerabdruck und ggf. die Abweichung
+  ins **Protokoll** geschrieben — so ist für jede Probe dokumentiert, mit welchem
+  Modell sie ausgewertet wurde. Gleicher Fingerabdruck in zwei Auswertungen =
+  dasselbe Modell.
+
+> Mikroskop-Werte (Strahlenergie, Winkel) stehen mit in der Vorlage. Felder mit
+> **0** bedeuten „aus den Metadaten der Datei" — wurden die Proben unter
+> verschiedenen Bedingungen gemessen, die Werte in der Vorlage auf 0 lassen.
+
 ### 4a. Elemente
 Feld **Elemente**: Symbole durch Komma getrennt, z. B. `N, Mo, S`. Diese
 Elemente gehen in die **Atomprozent** (at%) ein.

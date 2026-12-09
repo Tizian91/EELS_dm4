@@ -75,6 +75,7 @@ class QuantTab(QWidget):
         # damit beim Wechsel NICHT die Einstellung des vorherigen Modells haengen
         # bleibt (die Anzeige ist pro Modell gebunden, s. _capture/_apply_display).
         self._default_display = self._capture_display()
+        self._connect_template_watch()
 
     # ------------------------------------------------------------------
     # Steuerung
@@ -108,6 +109,31 @@ class QuantTab(QWidget):
         btn_model_del.clicked.connect(self._delete_model)
         mod_row.addWidget(btn_model_del)
         mod_v.addLayout(mod_row)
+        tpl_row = QHBoxLayout()
+        btn_tpl_save = QPushButton("Vorlage speichern …")
+        btn_tpl_save.setToolTip(
+            "Fit-Einstellungen dieses Modells (Elemente, GOS, Bereiche, Low-Loss,\n"
+            "Feinstruktur, Kalibrierung, Fit-Signal, Mikroskop-Werte) als Datei\n"
+            "speichern - um sie fuer andere Proben identisch wiederzuverwenden.\n"
+            "Daten, Karten und Anzeige-Einstellungen gehoeren nicht dazu.")
+        btn_tpl_save.clicked.connect(self._save_template)
+        tpl_row.addWidget(btn_tpl_save)
+        btn_tpl_load = QPushButton("Vorlage laden …")
+        btn_tpl_load.setToolTip(
+            "Modell-Vorlage laden. Hat das aktive Modell schon Ergebnisse, wird\n"
+            "ein neues Modell mit dem Namen der Vorlage angelegt. Danach 'Modell\n"
+            "erstellen' und fitten.")
+        btn_tpl_load.clicked.connect(self._load_template)
+        tpl_row.addWidget(btn_tpl_load)
+        tpl_row.addStretch(1)
+        mod_v.addLayout(tpl_row)
+        self.lbl_template = QLabel("Vorlage: keine")
+        self.lbl_template.setWordWrap(True)
+        self.lbl_template.setToolTip(
+            "Fingerabdruck = Kennung der Modell-Einstellungen. Gleicher\n"
+            "Fingerabdruck = nachweislich dasselbe Modell. Wird beim\n"
+            "'Modell erstellen' ins Protokoll geschrieben.")
+        mod_v.addWidget(self.lbl_template)
         layout.addWidget(g_mod)
 
         # 1. Elemente
@@ -750,9 +776,15 @@ class QuantTab(QWidget):
                 return
 
         # Parameter fuer Reproduzierbarkeit festhalten (Anzeige-Bindung erhalten)
-        prev_display = (self.session._ensure_active_model().quant_params or {}).get(
-            "display")
+        prev = self.session._ensure_active_model().quant_params or {}
+        prev_display = prev.get("display")
+        tpl_status = self._update_template_status()
         self.session.quant_params = {
+            # Kalibrierung + Vorlagen-Zuordnung gehoeren zum Modell und duerfen
+            # beim Neuaufbau nicht verloren gehen.
+            **({"calibration": prev["calibration"]}
+               if prev.get("calibration") else {}),
+            **({"template": prev["template"]} if prev.get("template") else {}),
             "elements": elements,
             "fit_only_elements": fit_only,
             "display": prev_display,
@@ -788,6 +820,18 @@ class QuantTab(QWidget):
 
         def on_done(result):
             data_sum, offsets = result
+            if tpl_status:
+                self.session.record(
+                    "model_template", "Model built from saved template"
+                    if tpl_status["unchanged"] else
+                    "Model built from MODIFIED template",
+                    model=self.session.active_model_name(),
+                    template=tpl_status["name"],
+                    template_fingerprint=tpl_status["fingerprint"],
+                    settings_fingerprint=tpl_status["current"],
+                    unchanged=tpl_status["unchanged"],
+                    differences=tpl_status["differences"] or None)
+                self.log(self._template_status_text(tpl_status))
             self.canvas_preview.plot_compare([(data_sum, "Daten (Summe)")])
             self._apply_edges()
             self.plot_tabs.setCurrentWidget(self.canvas_preview)
@@ -2577,6 +2621,10 @@ class QuantTab(QWidget):
             "calibration": cal,
             "display": self._capture_display(),
             "mlls": self._mlls_reference() is not None,
+            "source_signal": ("pca" if self.fit_source.currentIndex() == 1
+                              else "raw"),
+            **({"template": (mi.quant_params or {})["template"]}
+               if (mi.quant_params or {}).get("template") else {}),
         }
         mi.mlls_reference = self._mlls_ref
 
@@ -2631,6 +2679,197 @@ class QuantTab(QWidget):
         self._apply_display(p.get("display"))
         self._update_mode_visibility()
         self._apply_edges()
+        self._update_template_status()
+
+    # ------------------------------------------------------------------
+    # Modell-Vorlagen
+    # ------------------------------------------------------------------
+    def _ui_settings(self) -> dict:
+        """Modellrelevante Einstellungen, wie sie gerade in der UI stehen."""
+        elements = qt.parse_elements(self.elements_edit.text())
+        fit_only = [e for e in qt.parse_elements(self.fit_only_edit.text())
+                    if e not in elements]
+        return {
+            "elements": elements,
+            "fit_only_elements": fit_only,
+            "gos": self.gos.currentText(),
+            "fine_structure": self.chk_fine.isChecked(),
+            "use_low_loss": self.chk_lowloss.isChecked(),
+            "free_edge_onsets": self._onset_delta(),
+            "explicit": self._is_explicit(),
+            "fit_ranges_text": self.fit_ranges.text(),
+            "bg_range_text": self.bg_range.text(),
+            "edge_ranges_text": self.edge_ranges.text(),
+            "method": self.method.currentText(),
+            "beam_energy": self.beam.value() or None,
+            "convergence_angle": self.conv.value() or None,
+            "collection_angle": self.coll.value() or None,
+            "source_signal": ("pca" if self.fit_source.currentIndex() == 1
+                              else "raw"),
+            "mlls": self.chk_mlls.isChecked(),
+            "calibration": self._calibration(),
+        }
+
+    def _template_info(self):
+        return (self.session.quant_params or {}).get("template")
+
+    def _connect_template_watch(self) -> None:
+        """Statuszeile live nachfuehren, wenn eine Einstellung geaendert wird."""
+        upd = lambda *_: self._update_template_status()  # noqa: E731
+        for w in (self.elements_edit, self.fit_only_edit, self.fit_ranges,
+                  self.bg_range, self.edge_ranges):
+            w.textChanged.connect(upd)
+        for w in (self.gos, self.method, self.mode, self.fit_source):
+            w.currentIndexChanged.connect(upd)
+        for w in (self.chk_fine, self.chk_lowloss, self.chk_mlls,
+                  self.chk_free_onsets, self.chk_cal_apply):
+            w.toggled.connect(upd)
+        for w in (self.beam, self.conv, self.coll, self.spin_onset_delta):
+            w.valueChanged.connect(upd)
+
+    @staticmethod
+    def _template_status_text(st) -> str:
+        if not st:
+            return "Vorlage: keine"
+        if st["unchanged"]:
+            return (f"Vorlage „{st['name']}“ (Fingerabdruck {st['fingerprint']}) "
+                    "- Einstellungen unverändert ✓")
+        return (f"⚠ Abweichend von Vorlage „{st['name']}“: "
+                f"{', '.join(st['differences']) or 'Einstellungen'} "
+                f"(jetzt {st['current']}, Vorlage {st['fingerprint']})")
+
+    def _update_template_status(self):
+        """Statuszeile aktualisieren; liefert den Status (oder None)."""
+        if not hasattr(self, "lbl_template"):
+            return None
+        from ..core import model_template as mt
+        info = self._template_info()
+        st = mt.template_status(self._ui_settings(), info)
+        self.lbl_template.setText(self._template_status_text(st))
+        color = ("" if not st else "color: #1a7f37;" if st["unchanged"]
+                 else "color: #9a6700; font-weight: bold;")
+        self.lbl_template.setStyleSheet(color)
+        return st
+
+    def _save_template(self) -> None:
+        from PyQt5.QtWidgets import QInputDialog
+        from ..core import model_template as mt
+
+        settings_now = self._ui_settings()
+        if not settings_now["elements"]:
+            self._warn("Das Modell hat keine Elemente - nichts zu speichern.")
+            return
+        info = self._template_info() or {}
+        default = info.get("name") or self.session.active_model_name()
+        if default == "_default":
+            default = "+".join(settings_now["elements"])
+        name, ok = QInputDialog.getText(
+            self, "Modell-Vorlage speichern", "Name der Vorlage:", text=default)
+        if not ok or not name.strip():
+            return
+        name = name.strip()
+        safe = "".join(c if c.isalnum() or c in "-_+" else "_" for c in name)
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Modell-Vorlage speichern",
+            os.path.join(settings.last_dir("template"), f"{safe}.eelsmodel.json"),
+            "EELS-Modell-Vorlage (*.eelsmodel.json);;JSON (*.json)")
+        if not path:
+            return
+        settings.remember_path(path, "template")
+        tpl = mt.make_template(settings_now, name)
+        try:
+            mt.save_template(path, tpl)
+        except OSError as exc:
+            self._warn(f"Vorlage konnte nicht gespeichert werden:\n{exc}")
+            return
+        self._attach_template(tpl)
+        self.session.record("model_template_saved", "Model template saved",
+                            model=self.session.active_model_name(),
+                            template=name, file=path,
+                            template_fingerprint=tpl["fingerprint"])
+        self.log(f"Modell-Vorlage „{name}“ gespeichert "
+                 f"(Fingerabdruck {tpl['fingerprint']}): {path}")
+
+    def _attach_template(self, tpl: dict) -> None:
+        """Vorlage dem aktiven Modell zuordnen (fuer den Status-Vergleich)."""
+        self.session.quant_params = {
+            **(self.session.quant_params or {}),
+            "template": {"name": tpl["name"], "fingerprint": tpl["fingerprint"],
+                         "settings": tpl["settings"]},
+        }
+        self._update_template_status()
+
+    def _load_template(self) -> None:
+        from ..core import model_template as mt
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Modell-Vorlage laden", settings.last_dir("template"),
+            "EELS-Modell-Vorlage (*.eelsmodel.json *.json);;Alle Dateien (*.*)")
+        if not path:
+            return
+        settings.remember_path(path, "template")
+        try:
+            tpl = mt.load_template(path)
+        except (OSError, ValueError) as exc:
+            self._warn(f"Vorlage nicht lesbar:\n{exc}")
+            return
+        s_tpl = tpl["settings"]
+
+        # Ziel: aktives Modell, solange es noch keine Ergebnisse hat; sonst ein
+        # neues Modell - bestehende Fits/Karten werden nie ueberschrieben.
+        self._save_ui_to_model()
+        mi = self.session.get_model_instance()
+        if mi.model is not None or self.session.maps:
+            mi = self.session.add_model(tpl["name"])
+            self._refresh_model_combo(select=mi.name)
+        elif self.session.active_model_name() == "_default":
+            try:
+                self.session.rename_model("_default", tpl["name"])
+                self._refresh_model_combo(select=tpl["name"])
+                mi = self.session.get_model_instance()
+            except ValueError:
+                pass
+        keep = {k: v for k, v in (mi.quant_params or {}).items()
+                if k == "display"}
+        mi.quant_params = {**keep, **s_tpl,
+                           "template": {"name": tpl["name"],
+                                        "fingerprint": tpl["fingerprint"],
+                                        "settings": s_tpl}}
+        mi.elements = list(s_tpl.get("elements") or [])
+        mi.fit_only_elements = list(s_tpl.get("fit_only_elements") or [])
+        mi.source_signal = s_tpl.get("source_signal", "raw")
+        self._switching_model = True
+        try:
+            self._load_ui_from_model()
+        finally:
+            self._switching_model = False
+        self._update_pca_controls()
+
+        hints = []
+        if tpl.get("edited"):
+            hints.append("Die Datei wurde nach dem Speichern von Hand "
+                         "verändert (Fingerabdruck passt nicht).")
+        if s_tpl.get("source_signal") == "pca" and not self.session.has_hl_pca():
+            hints.append("Die Vorlage fittet auf PCA-entrauschten Daten - "
+                         "zuerst in der Vorverarbeitung die PCA rekonstruieren.")
+        if s_tpl.get("mlls") and self._mlls_ref is None:
+            hints.append("Die Vorlage nutzt ein MLLS-Referenzspektrum - bitte "
+                         "die Referenz separat laden.")
+        st = self._update_template_status()
+        self.session.record("model_template_loaded", "Model template loaded",
+                            model=self.session.active_model_name(),
+                            template=tpl["name"], file=path,
+                            template_fingerprint=tpl["fingerprint"],
+                            edited_file=bool(tpl.get("edited")))
+        self.log(f"Modell-Vorlage „{tpl['name']}“ geladen "
+                 f"(Fingerabdruck {tpl['fingerprint']}) -> Modell "
+                 f"'{self.session.active_model_name()}'. Jetzt 'Modell erstellen'.")
+        if hints or (st and not st["unchanged"]):
+            msg = list(hints)
+            if st and not st["unchanged"]:
+                msg.append("Nicht alles ließ sich übernehmen: "
+                           + ", ".join(st["differences"]))
+            QMessageBox.information(self, "Vorlage geladen", "\n\n".join(msg))
 
     def _new_model(self) -> None:
         """Neues, leeres Modell anlegen."""
