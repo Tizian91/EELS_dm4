@@ -352,7 +352,9 @@ def pca_reconstruct(session: EELSSession, n_components: int) -> EELSSession:
                    algorithm=session.pca_params.get("algorithm"),
                    poisson_normalization=session.pca_params.get(
                        "normalize_poisson"),
-                   n_components=n)
+                   n_components=n,
+                   **({"assessment": dict(session.pca_params["assessment"])}
+                      if session.pca_params.get("assessment") else {}))
     return session
 
 
@@ -366,6 +368,295 @@ def pca_residual(session: EELSSession):
     if session.signal_hl is None or session.signal_hl_pca is None:
         raise ValueError("Roh- und PCA-HL-Signal noetig (erst rekonstruieren).")
     return session.signal_hl - session.signal_hl_pca
+
+
+# ----------------------------------------------------------------------
+# PCA-Bewertung: Wie viele Komponenten sind echtes Signal?
+# ----------------------------------------------------------------------
+# Grundidee (objektive Version von "Karte zeigt Struktur vs. Salz-und-Pfeffer"):
+# Rauschkomponenten sind von Pixel zu Pixel unabhaengig -> die Korrelation
+# benachbarter Pixel ihrer Loading-Karte ist ~0. Echte Komponenten (Partikel,
+# Raender, Dickengradient, Kontamination) sind raeumlich zusammenhaengend ->
+# deutlich positive Nachbar-Korrelation. Die spektrale Glattheit des Factors
+# ist nur ein Zusatzindiz: EELS-Detektoren haben eine Punktbildfunktion, daher
+# ist auch reines Rauschen zwischen benachbarten Kanaelen etwas korreliert.
+
+PCA_ASSESS_MAX = 50  # so viele fuehrende Komponenten werden bewertet
+
+
+def _require_pca(session: EELSSession):
+    work = getattr(session, "_pca_signal", None)
+    if work is None:
+        raise ValueError("Erst PCA-Zerlegung ausfuehren (pca_decompose).")
+    return work
+
+
+def _nav_shape_in_array(sig: Any) -> tuple:
+    """Navigationsform in Array-Reihenfolge (z. B. (y, x))."""
+    return tuple(sig.data.shape[:-1])
+
+
+def _standardize(a):
+    import numpy as np
+
+    a = np.asarray(a, dtype=float)
+    finite = np.isfinite(a)
+    if finite.sum() < 3:
+        return None
+    m = a[finite].mean()
+    s = a[finite].std()
+    if not np.isfinite(s) or s <= 0:
+        return None
+    z = (a - m) / s
+    z[~finite] = np.nan
+    return z
+
+
+def neighbour_correlation(arr) -> tuple:
+    """Mittlere Korrelation benachbarter Pixel einer 1D/2D-Karte.
+
+    Liefert ``(r, n_paare)``. Fuer unabhaengiges Rauschen ist ``r ~ 0`` mit
+    Streuung ``~1/sqrt(n_paare)``; raeumliche Struktur ergibt ``r > 0``.
+    """
+    import numpy as np
+
+    a = np.squeeze(np.asarray(arr, dtype=float))
+    z = _standardize(a)
+    if z is None:
+        return 0.0, 0
+    prods = []
+    for axis in range(z.ndim):
+        if z.shape[axis] < 2:
+            continue
+        lo = np.take(z, range(0, z.shape[axis] - 1), axis=axis)
+        hi = np.take(z, range(1, z.shape[axis]), axis=axis)
+        p = (lo * hi).ravel()
+        prods.append(p[np.isfinite(p)])
+    if not prods:
+        return 0.0, 0
+    allp = np.concatenate(prods)
+    if allp.size == 0:
+        return 0.0, 0
+    return float(allp.mean()), int(allp.size)
+
+
+def lag1_correlation(y) -> float:
+    """Korrelation benachbarter Kanaele eines Spektrums (Glattheit)."""
+    import numpy as np
+
+    r, _ = neighbour_correlation(np.ravel(y))
+    return r
+
+
+def pca_component_data(session: EELSSession, ids) -> list:
+    """Loading-Karten und Factor-Spektren der Komponenten ``ids`` (1-basiert).
+
+    Jeder Eintrag: ``{"index", "loading" (Array in Navigationsform),
+    "energy", "factor", "energy_label"}``.
+    """
+    import numpy as np
+
+    work = _require_pca(session)
+    lr = work.learning_results
+    nav_shape = _nav_shape_in_array(work)
+    ax = work.axes_manager.signal_axes[0]
+    energy = np.asarray(ax.axis, dtype=float)
+    elabel = f"{ax.name or 'Energy loss'} ({ax.units})" if ax.units else (
+        ax.name or "Energy loss")
+    n_tot = lr.factors.shape[1]
+    out = []
+    for i in ids:
+        i = int(i)
+        if i < 1 or i > n_tot:
+            continue
+        load = np.asarray(lr.loadings[:, i - 1], dtype=float)
+        try:
+            load = load.reshape(nav_shape)
+        except ValueError:
+            pass
+        out.append({
+            "index": i,
+            "loading": load,
+            "energy": energy,
+            "factor": np.asarray(lr.factors[:, i - 1], dtype=float),
+            "energy_label": elabel,
+        })
+    return out
+
+
+def pca_scree_analysis(session: EELSSession) -> dict:
+    """Automatische Hinweise aus dem Scree-Plot.
+
+    - ``elbow_n``: Knick nach HyperSpy ``estimate_elbow_position`` (Kneedle-
+      Verfahren auf log-Skala) -> Anzahl Komponenten bis einschliesslich Knick.
+    - ``floor_n`` / ``floor_level``: Rauschschwelle nach Gavish & Donoho
+      (IEEE Trans. Inf. Theory 60, 5040 (2014)) fuer unbekannten Rauschpegel:
+      Singulaerwerte ueber ``omega(beta) * Median`` gelten als Signal. Setzt
+      etwa gleichmaessiges Rauschen voraus - mit Poisson-Normierung erfuellt.
+      ``floor_level`` ist die Schwelle umgerechnet auf die erklaerte Varianz.
+    """
+    import numpy as np
+
+    work = _require_pca(session)
+    x, y = pca_scree(session)
+    res: dict = {"x": x, "y": y, "elbow_n": None, "floor_n": None,
+                 "floor_level": None}
+    try:
+        res["elbow_n"] = int(work.estimate_elbow_position()) + 1
+    except Exception:  # noqa: BLE001 - Hinweis, kein Muss
+        pass
+
+    sig_size = int(work.data.shape[-1])
+    nav_size = int(np.prod(work.data.shape[:-1]))
+    m_min, m_max = min(sig_size, nav_size), max(sig_size, nav_size)
+    yv = np.clip(np.asarray(y, dtype=float), 0.0, None)
+    # Nur bei vollstaendigem Singulaerwert-Spektrum ist der Median aussagekraeftig.
+    if m_min >= 4 and len(yv) >= m_min:
+        sv = np.sqrt(yv[:m_min])
+        beta = m_min / m_max
+        omega = 0.56 * beta ** 3 - 0.95 * beta ** 2 + 1.82 * beta + 1.43
+        tau = omega * float(np.median(sv))
+        res["floor_level"] = float(tau ** 2)
+        res["floor_n"] = int(np.sum(sv > tau))
+    return res
+
+
+def pca_component_metrics(session: EELSSession,
+                          n_max: int = PCA_ASSESS_MAX) -> dict:
+    """Struktur-Kennzahlen je Komponente + Vorschlag fuer n.
+
+    Rueckgabe (Arrays je Komponente 1..K):
+
+    - ``spatial``: Nachbar-Korrelation der Loading-Karte (Hauptkriterium).
+    - ``spectral``: Nachbar-Korrelation des Factor-Spektrums (Zusatzindiz).
+    - ``thr_spatial``: Schwelle fuer "raeumlich strukturiert"
+      (3/sqrt(n_paare), mindestens 0.05).
+    - ``thr_spectral``: Schwelle aus den hinteren Komponenten (Median + 3 MAD) -
+      beruecksichtigt die Kanal-Korrelation des Detektors.
+    - ``structured``: Bool je Komponente (raeumlich ueber Schwelle).
+    - ``suggested_n``: Komponenten vor dem ersten Paar aufeinanderfolgender
+      strukturloser Komponenten.
+    """
+    import numpy as np
+
+    work = _require_pca(session)
+    n_tot = int(work.learning_results.factors.shape[1])
+    k = int(max(1, min(n_max, n_tot)))
+    comps = pca_component_data(session, range(1, k + 1))
+    spatial, spectral, npairs = [], [], 0
+    for c in comps:
+        r, n_p = neighbour_correlation(c["loading"])
+        spatial.append(r)
+        npairs = max(npairs, n_p)
+        spectral.append(lag1_correlation(c["factor"]))
+    spatial = np.asarray(spatial)
+    spectral = np.asarray(spectral)
+
+    thr_spatial = max(3.0 / np.sqrt(npairs), 0.05) if npairs else 0.05
+    tail = spectral[k // 2:] if k >= 8 else spectral
+    med = float(np.median(tail))
+    mad = float(np.median(np.abs(tail - med))) * 1.4826
+    thr_spectral = float(min(med + 3.0 * mad, 0.99))
+
+    structured = spatial > thr_spatial
+    suggested = k
+    for i in range(k - 1):
+        if not structured[i] and not structured[i + 1]:
+            suggested = i
+            break
+    else:
+        if k >= 1 and not structured[k - 1]:
+            suggested = k - 1
+    suggested = int(max(1, suggested))
+
+    return {
+        "index": np.arange(1, k + 1),
+        "spatial": spatial,
+        "spectral": spectral,
+        "thr_spatial": float(thr_spatial),
+        "thr_spectral": thr_spectral,
+        "structured": structured,
+        "suggested_n": suggested,
+        "n_pairs": int(npairs),
+    }
+
+
+def pca_residual_analysis(session: EELSSession, e_range=None,
+                          top_percent: float = 2.0) -> dict:
+    """Residuum ``Roh - PCA`` ueber das ganze Spektrenbild bewerten.
+
+    - ``map``: je Pixel mittleres Residuum^2 im Energiefenster. Mit Poisson-
+      Normierung als chi^2 pro Kanal (Residuum^2 / Modell; ~1 bei reinem
+      Zaehlrauschen in Counts), sonst relativ zum Mittel (=1). Zeigt die Karte
+      Probenstruktur, wurde echtes Signal weggefiltert -> n zu klein.
+    - ``mean_residual`` mit ``sigma_mean``: Residuum gemittelt ueber die
+      ``top_percent`` % Pixel mit dem groessten Residuum (mind. 5) und dessen
+      Standardfehler. Beim Mitteln verschwindet Rauschen; eine Kanten-Silhouette
+      ausserhalb +-3 sigma ist echtes, verlorenes Signal. (Ein Mittel ueber
+      ALLE Pixel waere wertlos: das Residuum steht senkrecht auf den
+      behaltenen Loadings, die erste ist fast konstant -> Mittel ~0.)
+    - ``frac_outside``: Anteil Kanaele mit |Mittel| > 3 sigma (Rauschen: ~0.3 %).
+    - ``map_r``: Nachbar-Korrelation der Residuum-Karte (Struktur-Indiz).
+    """
+    import numpy as np
+
+    raw_sig, rec_sig = session.signal_hl, session.signal_hl_pca
+    if raw_sig is None or rec_sig is None:
+        raise ValueError("Roh- und PCA-HL-Signal noetig (erst rekonstruieren).")
+    raw = np.asarray(raw_sig.data, dtype=np.float32)
+    rec = np.asarray(rec_sig.data, dtype=np.float32)
+    if raw.shape != rec.shape:
+        raise ValueError(
+            "Roh- und PCA-Signal haben unterschiedliche Form - bitte PCA neu "
+            "berechnen.")
+    ax = raw_sig.axes_manager.signal_axes[0]
+    energy = np.asarray(ax.axis, dtype=float)
+    sel = slice(None)
+    if e_range is not None:
+        lo, hi = float(min(e_range)), float(max(e_range))
+        m = (energy >= lo) & (energy <= hi)
+        if m.sum() >= 2:
+            idx = np.nonzero(m)[0]
+            sel = slice(int(idx[0]), int(idx[-1]) + 1)
+    energy = energy[sel]
+    raw = raw[..., sel]
+    rec = rec[..., sel]
+    nav_shape = raw.shape[:-1]
+    res = raw - rec
+    poisson = bool((session.pca_params or {}).get("normalize_poisson", True))
+    if poisson:
+        floor = max(1e-3 * float(np.mean(np.abs(rec))), 1e-12)
+        chi = np.mean(res * res / np.clip(rec, floor, None), axis=-1)
+        label = "chi^2 pro Kanal (Poisson)"
+    else:
+        msq = np.mean(res * res, axis=-1)
+        chi = msq / (float(np.mean(msq)) or 1.0)
+        label = "Residuum^2 (relativ zum Mittel)"
+    flat_all = res.reshape(-1, res.shape[-1])
+    chi_flat = chi.reshape(-1)
+    n_sel = int(min(chi_flat.size,
+                    max(5, round(chi_flat.size * top_percent / 100.0))))
+    order = np.argsort(np.nan_to_num(chi_flat, nan=-np.inf))[::-1]
+    flat = flat_all[order[:n_sel]]
+    npix = flat.shape[0]
+    mean_res = flat.mean(axis=0, dtype=np.float64)
+    sigma = (flat.std(axis=0, ddof=1, dtype=np.float64) / np.sqrt(npix)
+             if npix > 1 else np.zeros_like(mean_res))
+    outside = np.abs(mean_res) > 3.0 * np.where(sigma > 0, sigma, np.inf)
+    map_r, _ = neighbour_correlation(chi.reshape(nav_shape))
+    return {
+        "map": chi.reshape(nav_shape),
+        "map_label": label,
+        "map_r": float(map_r),
+        "energy": energy,
+        "mean_residual": mean_res,
+        "sigma_mean": sigma,
+        "n_selected": int(npix),
+        "top_percent": float(top_percent),
+        "frac_outside": float(outside.mean()) if outside.size else 0.0,
+        "chi_mean": float(np.nanmean(chi)),
+        "e_range": [float(energy[0]), float(energy[-1])] if energy.size else None,
+    }
 
 
 # ----------------------------------------------------------------------

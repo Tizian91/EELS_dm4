@@ -434,7 +434,7 @@ def report_markdown(rep: Dict[str, Any]) -> str:
     p = pre.get("pca")
     L.append("- **PCA-Rauschfilter:** " + (
         f"{p.get('algorithm')}, Poisson-Normierung {_yn(p.get('normalize_poisson'))}, "
-        f"{p.get('n_components')} Komponenten" if p else "nein"))
+        f"{p.get('n_components')} Komponenten" + _pca_hint_de(p) if p else "nein"))
     xc = pre.get("cross_convolution")
     if xc:
         fr, fs = xc.get("zlp_fwhm_reference_eV"), xc.get("zlp_fwhm_sample_eV")
@@ -624,7 +624,11 @@ def methods_text(rep: Dict[str, Any]) -> str:
         P.append(f"Noise in the core-loss data was reduced by principal component "
                  f"analysis ({p.get('algorithm', 'SVD')}"
                  + (", Poisson-normalised" if p.get("normalize_poisson") else "")
-                 + f"), retaining {p.get('n_components')} components.")
+                 + f"), retaining {p.get('n_components')} components."
+                 + (" The number of components was chosen from the scree plot "
+                    "and the spatial structure (nearest-neighbour correlation) "
+                    "of the component loadings."
+                    if p.get("assessment") else ""))
     xc = pre.get("cross_convolution")
     if xc:
         P.append("To compare the sample with the reference spectrum at identical "
@@ -733,3 +737,16 @@ def _json_default(obj: Any) -> Any:
     if isinstance(obj, np.ndarray):
         return obj.tolist()
     return str(obj)
+
+
+def _pca_hint_de(p: dict) -> str:
+    """Bewertungs-Hinweise der PCA (Vorschlag/Knick/Rauschboden) als Text."""
+    a = (p or {}).get("assessment") or {}
+    parts = []
+    if a.get("suggested_n"):
+        parts.append(f"Struktur-Kriterium n = {a['suggested_n']}")
+    if a.get("elbow_n"):
+        parts.append(f"Scree-Knick n = {a['elbow_n']}")
+    if a.get("floor_n"):
+        parts.append(f"über Rauschboden n = {a['floor_n']}")
+    return f" ({'; '.join(parts)})" if parts else ""

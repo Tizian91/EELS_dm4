@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 from typing import Callable
 
+import numpy as np
+
 from PyQt5.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -33,9 +35,12 @@ from ..core.session import EELSSession
 from . import settings
 from .layout_helpers import make_split_layout
 from .mpl_canvas import MultiMapCanvas, SpectrumCanvas
+from .pca_canvas import PCAComponentCanvas
 
 
 class PreprocessTab(QWidget):
+    PCA_PAGE = 6  # Komponenten pro Galerie-Seite
+
     def __init__(
         self,
         session: EELSSession,
@@ -51,6 +56,9 @@ class PreprocessTab(QWidget):
         # ein PCA-Signal entsteht/wegfaellt -> globalen HL-Anzeigeschalter neu
         # bewerten.
         self.on_pca_changed = None
+        # Ergebnisse der PCA-Bewertung (nur fuer die Anzeige, transient)
+        self._pca_scree_info = None
+        self._pca_metrics = None
         # Callback (vom Hauptfenster gesetzt): nach dem Laden eines Survey-Bilds
         # (z. B. aus einer Velox-EMD) den Uebersichts-Reiter auffrischen.
         self.on_survey_loaded = None
@@ -203,6 +211,23 @@ class PreprocessTab(QWidget):
             "Anzahl behaltener Komponenten. Am Knick des Scree-Plots abschneiden; "
             "fuer Quantifizierung eher grosszuegig (echte Kanten nicht opfern).")
         fp.addRow("Komponenten n", self.pca_n)
+        self.pca_n.valueChanged.connect(self._on_pca_n_changed)
+        self.lbl_pca_hint = QLabel("")
+        self.lbl_pca_hint.setWordWrap(True)
+        self.lbl_pca_hint.setToolTip(
+            "Automatische Hinweise zur Komponentenzahl:\n"
+            "- Struktur: letzte Komponente, deren Karte noch raeumliche Struktur "
+            "zeigt (Nachbar-Korrelation ueber der Rauschschwelle).\n"
+            "- Rauschschwelle: Singulaerwerte ueber dem Zufallsmatrix-Grenzwert "
+            "(Gavish-Donoho).\n"
+            "- Knick: Kneedle-Schaetzung am Scree-Plot.\n"
+            "Im Zweifel 1-2 Komponenten mehr nehmen und die Reiter "
+            "'PCA-Komponenten' und 'PCA-Residuum' pruefen.")
+        fp.addRow(self.lbl_pca_hint)
+        self.btn_pca_suggest = QPushButton("Vorschlag uebernehmen")
+        self.btn_pca_suggest.setEnabled(False)
+        self.btn_pca_suggest.clicked.connect(self._apply_pca_suggestion)
+        fp.addRow(self.btn_pca_suggest)
         self.btn_pca_recon = QPushButton("Entrauschtes HL rekonstruieren")
         self.btn_pca_recon.clicked.connect(self._pca_reconstruct)
         self.btn_pca_recon.setEnabled(False)
@@ -222,6 +247,10 @@ class PreprocessTab(QWidget):
         self.canvas_deconv = SpectrumCanvas()
         self.canvas_scree = SpectrumCanvas()
         self.canvas_pca = SpectrumCanvas()
+        self.canvas_pca_metrics = SpectrumCanvas()
+        self.canvas_pca_comps = PCAComponentCanvas()
+        self.canvas_resid_map = MultiMapCanvas()
+        self.canvas_resid_spec = SpectrumCanvas()
 
         # Bereichsauswahl auf dem LL-Spektrum mit den ZLP-Feldern koppeln
         self.canvas_ll.enable_span(self._on_span_selected)
@@ -230,8 +259,75 @@ class PreprocessTab(QWidget):
         self.plot_tabs.addTab(self._build_thickness_tab(), "Dicke-Map")
         self.plot_tabs.addTab(self._with_export(self.canvas_deconv), "Dekonvolviert")
         self.plot_tabs.addTab(self._with_export(self.canvas_scree), "PCA-Scree")
+        self.plot_tabs.addTab(self._with_export(self.canvas_pca_metrics),
+                              "PCA-Kennzahlen")
+        self.plot_tabs.addTab(self._build_pca_comps_tab(), "PCA-Komponenten")
         self.plot_tabs.addTab(self._with_export(self.canvas_pca), "PCA vs. Roh")
+        self.plot_tabs.addTab(self._build_pca_resid_tab(), "PCA-Residuum")
         return self.plot_tabs
+
+    def _build_pca_comps_tab(self) -> QWidget:
+        wrap = QWidget()
+        v = QVBoxLayout(wrap)
+        v.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Komponenten ab #"))
+        self.pca_page_start = QSpinBox()
+        self.pca_page_start.setRange(1, 1)
+        self.pca_page_start.setSingleStep(self.PCA_PAGE)
+        self.pca_page_start.setEnabled(False)
+        self.pca_page_start.valueChanged.connect(self._plot_pca_components)
+        row.addWidget(self.pca_page_start)
+        row.addWidget(QLabel(f"(je {self.PCA_PAGE} pro Seite)"))
+        row.addStretch(1)
+        btn = QPushButton("Bild exportieren ...")
+        btn.clicked.connect(lambda: self._export(self.canvas_pca_comps))
+        row.addWidget(btn)
+        v.addLayout(row)
+        hint = QLabel(
+            "Echtes Signal: Karte zeigt Probenstruktur (Partikel, Raender, "
+            "Dickengradient), Spektrum zeigt Kanten/Verlaeufe. Rauschen: Karte "
+            "wie Salz und Pfeffer, Spektrum nur Zittern. Gruen = behalten (<= n).")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+        v.addWidget(self.canvas_pca_comps, 1)
+        return wrap
+
+    def _build_pca_resid_tab(self) -> QWidget:
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtWidgets import QSplitter
+
+        wrap = QWidget()
+        v = QVBoxLayout(wrap)
+        v.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Energiefenster (eV):"))
+        self.resid_e0 = self._spin(0.0, -1000, 20000, decimals=1)
+        self.resid_e1 = self._spin(0.0, -1000, 20000, decimals=1)
+        self.resid_e0.setToolTip("Start = Stop -> ganzes Spektrum. Sinnvoll: "
+                                 "ein Fenster um die interessierende Kante.")
+        self.resid_e1.setToolTip(self.resid_e0.toolTip())
+        row.addWidget(self.resid_e0)
+        row.addWidget(QLabel("bis"))
+        row.addWidget(self.resid_e1)
+        self.btn_resid = QPushButton("Residuum berechnen")
+        self.btn_resid.setEnabled(False)
+        self.btn_resid.clicked.connect(self._pca_residual)
+        row.addWidget(self.btn_resid)
+        row.addStretch(1)
+        v.addLayout(row)
+        self.lbl_resid = QLabel(
+            "Erst rekonstruieren. Die Karte darf keine Probenstruktur zeigen; "
+            "das Residuum der auffaelligsten Pixel muss im grauen "
+            "+-3-Sigma-Band liegen (keine Kanten-Silhouette).")
+        self.lbl_resid.setWordWrap(True)
+        v.addWidget(self.lbl_resid)
+        split = QSplitter(Qt.Vertical)
+        split.addWidget(self._with_export(self.canvas_resid_map))
+        split.addWidget(self._with_export(self.canvas_resid_spec))
+        v.addWidget(split, 1)
+        self._resid_tab = wrap
+        return wrap
 
     def _build_thickness_tab(self) -> QWidget:
         wrap = QWidget()
@@ -488,22 +584,45 @@ class PreprocessTab(QWidget):
         normalize = self.pca_normalize.isChecked()
 
         def fn():
-            return pp.pca_decompose(self.session, normalize_poisson=normalize)
+            pp.pca_decompose(self.session, normalize_poisson=normalize)
+            scree = pp.pca_scree_analysis(self.session)
+            try:
+                metrics = pp.pca_component_metrics(self.session)
+            except Exception:  # noqa: BLE001 - Bewertung ist optional
+                metrics = None
+            return scree, metrics
 
-        def on_done(_session):
-            x, y = pp.pca_scree(self.session)
+        def on_done(result):
+            scree, metrics = result
+            self._pca_scree_info, self._pca_metrics = scree, metrics
+            y = scree["y"]
+            assess = {k: scree.get(k) for k in ("elbow_n", "floor_n")}
+            if metrics:
+                assess["suggested_n"] = metrics["suggested_n"]
+            self.session.pca_params["assessment"] = {
+                k: int(v) for k, v in assess.items() if v}
             # Komponentenzahl begrenzen und Scree zeichnen.
+            self.pca_n.blockSignals(True)
             self.pca_n.setMaximum(int(len(y)))
             if self.pca_n.value() > len(y):
                 self.pca_n.setValue(int(len(y)))
+            self.pca_n.blockSignals(False)
             self.pca_n.setEnabled(True)
             self.btn_pca_recon.setEnabled(True)
-            self._plot_scree(x, y)
+            n_comp_max = len(metrics["index"]) if metrics else min(len(y), 50)
+            self.pca_page_start.setRange(1, max(1, n_comp_max))
+            self.pca_page_start.setEnabled(True)
+            self._update_pca_hint()
+            self._plot_scree()
+            self._plot_pca_metrics()
+            self._plot_pca_components()
             self.plot_tabs.setCurrentWidget(self.canvas_scree.parentWidget())
             self.lbl_pca.setText(
-                f"PCA-Zerlegung fertig ({int(len(y))} Komponenten). "
-                "n am Knick waehlen und rekonstruieren.")
-            self.log("PCA-Zerlegung fertig - Scree-Plot verfuegbar.")
+                f"PCA-Zerlegung fertig ({int(len(y))} Komponenten). n pruefen "
+                "(Reiter 'PCA-Kennzahlen' und 'PCA-Komponenten') und "
+                "rekonstruieren.")
+            self.log("PCA-Zerlegung fertig - Scree-Plot, Kennzahlen und "
+                     "Komponenten verfuegbar.")
 
         self.run_async(fn, on_done, "PCA-Zerlegung ...")
 
@@ -513,32 +632,181 @@ class PreprocessTab(QWidget):
             return
         n = self.pca_n.value()
 
-        def fn():
-            return pp.pca_reconstruct(self.session, n)
+        e_range = self._resid_range()
 
-        def on_done(_session):
+        def fn():
+            pp.pca_reconstruct(self.session, n)
+            try:
+                return pp.pca_residual_analysis(self.session, e_range)
+            except Exception:  # noqa: BLE001 - Pruefung ist optional
+                return None
+
+        def on_done(resid):
             self._plot_pca_compare()
-            self.plot_tabs.setCurrentWidget(self.canvas_pca.parentWidget())
+            self.btn_resid.setEnabled(True)
+            if resid is not None:
+                self._show_pca_residual(resid)
+                self.plot_tabs.setCurrentWidget(self._resid_tab)
+            else:
+                self.plot_tabs.setCurrentWidget(self.canvas_pca.parentWidget())
             self.lbl_pca.setText(
-                f"PCA-HL aktiv (n={n}). Residuum im Reiter 'PCA vs. Roh' "
-                "pruefen - dort darf nur Rauschen liegen. Umschalten der Anzeige "
-                "ueber Menue 'Ansicht'.")
+                f"PCA-HL aktiv (n={n}). Im Reiter 'PCA-Residuum' pruefen: Karte "
+                "ohne Probenstruktur, Residuum-Spektrum im +-3-Sigma-Band. "
+                "Umschalten der Anzeige ueber Menue 'Ansicht'.")
             if callable(self.on_pca_changed):
                 self.on_pca_changed()
             self.log(f"PCA-Rauschfilter: HL aus {n} Komponenten rekonstruiert.")
 
         self.run_async(fn, on_done, "PCA-Rekonstruktion ...")
 
-    def _plot_scree(self, x, y) -> None:
+    # -- PCA-Bewertung ------------------------------------------------
+    def _on_pca_n_changed(self, _n: int) -> None:
+        if self._pca_scree_info is None:
+            return
+        self._plot_scree()
+        self._plot_pca_metrics()
+        self._plot_pca_components()
+
+    def _apply_pca_suggestion(self) -> None:
+        m = self._pca_metrics
+        if m:
+            self.pca_n.setValue(int(m["suggested_n"]))
+
+    def _update_pca_hint(self) -> None:
+        sc, m = self._pca_scree_info or {}, self._pca_metrics
+        parts = []
+        if m:
+            parts.append(f"Struktur: n = {m['suggested_n']}")
+        if sc.get("floor_n") is not None:
+            parts.append(f"Rauschschwelle: n = {sc['floor_n']}")
+        if sc.get("elbow_n") is not None:
+            parts.append(f"Knick: n = {sc['elbow_n']}")
+        self.lbl_pca_hint.setText(
+            "Hinweise - " + ", ".join(parts) if parts else "")
+        self.btn_pca_suggest.setEnabled(bool(m))
+        if m:
+            self.btn_pca_suggest.setText(
+                f"Vorschlag uebernehmen (n = {m['suggested_n']})")
+
+    def _plot_scree(self) -> None:
+        sc = self._pca_scree_info
+        if not sc:
+            return
+        x, y = sc["x"], sc["y"]
+        k = int(min(len(y), 100))  # Rauschteil dahinter ist uninteressant
         self.canvas_scree.plot_xy_multi(
-            [(x, y, "erklaerte Varianz")],
+            [(x[:k], y[:k], "erklaerte Varianz")],
             xlabel="Komponente", ylabel="erklaerte Varianz (Anteil)")
-        # Log-Skala macht den Knick zwischen Signal und Rauschen sichtbar.
+        ax = self.canvas_scree.ax
         try:
-            self.canvas_scree.ax.set_yscale("log")
-            self.canvas_scree.canvas.draw_idle()
+            ax.set_yscale("log")
+            if self.canvas_scree._last_spec:
+                self.canvas_scree._last_spec["logy"] = True
         except Exception:
             pass
+        if sc.get("floor_level"):
+            ax.axhline(sc["floor_level"], color="0.45", ls=":", lw=1,
+                       label=f"Rauschschwelle (n = {sc['floor_n']})")
+        if sc.get("elbow_n"):
+            ax.axvline(sc["elbow_n"], color="tab:orange", ls="--", lw=1,
+                       label=f"Knick (n = {sc['elbow_n']})")
+        if self._pca_metrics:
+            sn = self._pca_metrics["suggested_n"]
+            ax.axvline(sn, color="tab:green", ls="--", lw=1,
+                       label=f"Struktur-Vorschlag (n = {sn})")
+        n = self.pca_n.value()
+        ax.axvline(n + 0.5, color="tab:red", lw=1.2, label=f"gewaehlt: n = {n}")
+        ax.legend(fontsize=8)
+        self.canvas_scree.canvas.draw_idle()
+
+    def _plot_pca_metrics(self) -> None:
+        m = self._pca_metrics
+        if not m:
+            self.canvas_pca_metrics.clear()
+            return
+        idx = m["index"]
+        self.canvas_pca_metrics.plot_xy_multi(
+            [(idx, m["spatial"], "Karte: Nachbar-Korrelation (Hauptkriterium)"),
+             (idx, m["spectral"], "Spektrum: Kanal-Korrelation (Zusatzindiz)")],
+            xlabel="Komponente", ylabel="Korrelation r")
+        ax = self.canvas_pca_metrics.ax
+        lines = ax.get_lines()
+        ax.axhline(m["thr_spatial"], color=lines[0].get_color(), ls=":", lw=1,
+                   label=f"Rauschschwelle Karte ({m['thr_spatial']:.2f})")
+        ax.axhline(m["thr_spectral"], color=lines[1].get_color(), ls=":", lw=1,
+                   label=f"Rauschniveau Spektrum ({m['thr_spectral']:.2f})")
+        ax.axvline(m["suggested_n"] + 0.5, color="tab:green", ls="--", lw=1,
+                   label=f"Vorschlag n = {m['suggested_n']}")
+        n = self.pca_n.value()
+        ax.axvline(n + 0.5, color="tab:red", lw=1.2, label=f"gewaehlt: n = {n}")
+        ax.set_ylim(min(-0.15, float(np.nanmin(m["spatial"])) - 0.05), 1.05)
+        ax.set_title("r ~ 0: Rauschen,  r deutlich > 0: Struktur", fontsize=9)
+        ax.legend(fontsize=8)
+        self.canvas_pca_metrics.canvas.draw_idle()
+
+    def _plot_pca_components(self, *_args) -> None:
+        if getattr(self.session, "_pca_signal", None) is None:
+            return
+        start = self.pca_page_start.value()
+        ids = range(start, start + self.PCA_PAGE)
+        try:
+            comps = pp.pca_component_data(self.session, ids)
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"PCA-Komponenten nicht darstellbar: {exc}")
+            return
+        self.canvas_pca_comps.plot_components(
+            comps, self.pca_n.value(), self._pca_metrics)
+
+    def _resid_range(self):
+        e0, e1 = self.resid_e0.value(), self.resid_e1.value()
+        return None if e0 == e1 else (e0, e1)
+
+    def _pca_residual(self) -> None:
+        if self.session.signal_hl_pca is None:
+            self._warn("Bitte zuerst das entrauschte HL rekonstruieren.")
+            return
+        e_range = self._resid_range()
+
+        def fn():
+            return pp.pca_residual_analysis(self.session, e_range)
+
+        self.run_async(fn, self._show_pca_residual, "PCA-Residuum ...")
+
+    def _show_pca_residual(self, r: dict) -> None:
+        n = (self.session.pca_params or {}).get("n_components")
+        rng = r.get("e_range")
+        rng_txt = f"{rng[0]:.0f}-{rng[1]:.0f} eV" if rng else ""
+        self.canvas_resid_map.plot_maps(
+            {f"Residuum-Karte n={n} ({rng_txt}), r = {r['map_r']:.2f}": r["map"]},
+            cmap="magma", colorbar_label=r["map_label"], ncols=1,
+            clip_percentile=(1, 99))
+        e, mr, sg = r["energy"], r["mean_residual"], r["sigma_mean"]
+        self.canvas_resid_spec.plot_xy_multi(
+            [(e, mr, f"Residuum gemittelt ueber die {r['n_selected']} Pixel "
+                     f"mit groesstem Residuum"),
+             (e, 3 * sg, "+3 Sigma"), (e, -3 * sg, "-3 Sigma")],
+            xlabel="Energy loss (eV)", ylabel="Intensitaet (a.u.)",
+            markers=False)
+        ax = self.canvas_resid_spec.ax
+        lines = ax.get_lines()
+        for ln in lines[1:3]:
+            ln.set_color("0.55")
+            ln.set_linestyle("--")
+        ax.fill_between(e, -3 * sg, 3 * sg, color="0.85", zorder=0)
+        ax.axhline(0, color="0.4", lw=0.6)
+        ax.legend(fontsize=8)
+        self.canvas_resid_spec.canvas.draw_idle()
+        structured = r["map_r"] > 0.1
+        lost = r["frac_outside"] > 0.02
+        verdict = ("Residuum strukturlos - n reicht."
+                   if not (structured or lost) else
+                   "ACHTUNG: Residuum enthaelt Struktur - n vermutlich zu klein "
+                   "(echtes Signal weggefiltert).")
+        self.lbl_resid.setText(
+            f"n = {n}: Karte r = {r['map_r']:.2f} (Rauschen ~0), "
+            f"mittleres {r['map_label']} = {r['chi_mean']:.2f}, "
+            f"auffaelligste Pixel: {100 * r['frac_outside']:.1f} % der Kanaele "
+            f"ausserhalb +-3 Sigma (Rauschen ~0.3 %). {verdict}")
 
     def _plot_pca_compare(self) -> None:
         raw = self.session.signal_hl
@@ -628,6 +896,17 @@ class PreprocessTab(QWidget):
         self.canvas_deconv.clear()
         self.canvas_scree.clear()
         self.canvas_pca.clear()
+        self.canvas_pca_metrics.clear()
+        self.canvas_pca_comps.clear()
+        self.canvas_resid_map.clear()
+        self.canvas_resid_spec.clear()
+        self._pca_scree_info = None
+        self._pca_metrics = None
+        self.lbl_pca_hint.setText("")
+        self.btn_pca_suggest.setEnabled(False)
+        self.btn_pca_suggest.setText("Vorschlag uebernehmen")
+        self.btn_resid.setEnabled(False)
+        self.pca_page_start.setEnabled(False)
         self.lbl_ll.setText("Low-Loss: -")
         self.lbl_hl.setText("High-Loss: -")
         self.lbl_t.setText("t/lambda: -")
@@ -672,6 +951,7 @@ class PreprocessTab(QWidget):
             if n:
                 self.pca_n.setValue(int(n))
             self._plot_pca_compare()
+            self.btn_resid.setEnabled(True)
             self.lbl_pca.setText(
                 f"PCA-HL geladen (n={n}). Zum Aendern von n erneut "
                 "'PCA-Zerlegung berechnen'.")

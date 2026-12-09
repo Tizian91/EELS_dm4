@@ -154,16 +154,20 @@ class SpectrumCanvas(_CanvasBase):
         x, y, xlabel, title = _collapse_to_1d(signal)
         self._plot_xy(x, y, xlabel, title, logy, label)
 
-    def plot_xy_multi(self, series, xlabel: str = "", ylabel: str = "Wert") -> None:
+    def plot_xy_multi(self, series, xlabel: str = "", ylabel: str = "Wert",
+                      markers: bool = True) -> None:
         """Mehrere Kurven ``(x, y, label)`` ueberlagert (z. B. Linienprofile)."""
         self.ax.clear()
         self._highlight = None
         self._last_spec = {"kind": "spectrum", "xlabel": xlabel, "ylabel": ylabel,
-                           "logy": False, "markers": True,
+                           "logy": False, "markers": bool(markers),
                            "series": [(np.asarray(x), np.asarray(y), lbl)
                                       for x, y, lbl in series]}
         for x, y, label in series:
-            self.ax.plot(x, y, lw=1.1, marker=".", ms=3, label=label)
+            if markers:
+                self.ax.plot(x, y, lw=1.1, marker=".", ms=3, label=label)
+            else:
+                self.ax.plot(x, y, lw=0.9, label=label)
         self.ax.set_xlabel(xlabel)
         self.ax.set_ylabel(ylabel)
         if any(s[2] for s in series):

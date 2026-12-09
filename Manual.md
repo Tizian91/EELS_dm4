@@ -199,14 +199,42 @@ Signal wird separat gehalten und ist überall optional zuschaltbar.
 
 1. **„PCA-Zerlegung berechnen"** — zerlegt das HL-SI (Poisson-Normierung für
    Zähldaten ist Standard). Rechnet noch nichts um.
-2. Reiter **PCA-Scree** ansehen: die erklärte Varianz je Komponente
-   (logarithmisch). Am **Knick** zwischen steilem Abfall (Signal) und flachem
-   „Geröll"-Schwanz (Rauschen) liegt die sinnvolle Komponentenzahl **n**.
+2. **n bestimmen.** Unter dem Feld *Komponenten n* stehen drei automatische
+   Hinweise; **„Vorschlag übernehmen"** setzt n auf das Struktur-Kriterium.
+   Zur Kontrolle gibt es drei Reiter (die rote Linie markiert jeweils das
+   gewählte n und wandert beim Ändern mit):
+   - **PCA-Scree:** erklärte Varianz je Komponente (logarithmisch). Am **Knick**
+     zwischen steilem Abfall (Signal) und flachem „Geröll"-Schwanz (Rauschen)
+     liegt das sinnvolle n. Eingezeichnet: geschätzter Knick (orange), die
+     **Rauschschwelle** nach Gavish-Donoho (punktiert; alles darüber ist
+     statistisch mehr als Rauschen) und der Struktur-Vorschlag (grün).
+   - **PCA-Komponenten:** je Komponente die räumliche **Karte** (Loading) und das
+     **Spektrum** (Factor), seitenweise. *Echtes Signal:* Karte zeigt
+     Probenstruktur (Partikel, Ränder, Dickengradient, Kontamination), Spektrum
+     zeigt Kanten oder Verläufe. *Rauschen:* Karte wie Salz und Pfeffer,
+     Spektrum nur hochfrequentes Zittern. Grün = behalten (≤ n).
+   - **PCA-Kennzahlen:** dieselbe Beurteilung als Zahl. *Karte:* Korrelation
+     benachbarter Pixel — Rauschen ≈ 0, Struktur deutlich > 0 (Hauptkriterium,
+     daraus der Vorschlag: n endet vor den ersten zwei strukturlosen Karten).
+     *Spektrum:* Korrelation benachbarter Kanäle — nur Zusatzindiz, weil der
+     Detektor auch Rauschen über Nachbarkanäle etwas verschmiert.
+   Im Zweifel **1–2 Komponenten mehr** nehmen: etwas mehr Restrauschen schadet
+   weniger als eine weggeschnittene echte Komponente.
 3. **Komponenten n** wählen → **„Entrauschtes HL rekonstruieren"**.
-4. Reiter **PCA vs. Roh** prüfen: er zeigt an **einem Pixel** die verrauschte
-   Rohkurve, die glatte PCA-Kurve und das **Residuum** (entferntes Rauschen).
-   Das Residuum muss **strukturlos** aussehen — erkennst du darin eine Kanten-
-   silhouette, ist **n zu klein** (echtes Signal wurde mit weggefiltert).
+4. Reiter **PCA-Residuum** prüfen (öffnet sich automatisch): Residuum = Roh − PCA.
+   - Die **Karte** (χ² pro Kanal; ≈ 1 bei reinem Zählrauschen) darf **keine
+     Probenstruktur** zeigen. Ein Fleck/Partikel darin heißt: dort wurde echtes
+     Signal weggefiltert → **n zu klein**.
+   - Das **Spektrum** mittelt das Residuum über die 2 % auffälligsten Pixel.
+     Rauschen mittelt sich weg; eine **Kanten-Silhouette außerhalb des grauen
+     ±3σ-Bands** ist verlorenes Signal.
+   - Optional ein **Energiefenster** um die interessierende Kante setzen und
+     „Residuum berechnen" klicken (Start = Stop → ganzes Spektrum).
+   Der Reiter **PCA vs. Roh** zeigt zusätzlich ein einzelnes Pixel (Bildmitte):
+   verrauschte Rohkurve, glatte PCA-Kurve, Residuum.
+
+Die Hinweise (Struktur-Vorschlag, Knick, Rauschschwelle) landen im Protokoll und
+in der Auswertungs-Zusammenfassung.
 
 > **Integriert sieht man den Effekt nicht** — über alle Pixel summiert mittelt
 > sich das Rauschen ohnehin weg. Der Entrausch-Effekt ist **nur pro Pixel**
