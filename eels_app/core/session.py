@@ -38,11 +38,17 @@ def _sanitize_signal_metadata(sig: Any) -> None:
     Wert. Wir wandeln solche Blaetter vorab in ihren ``str`` um - so bleibt die
     Info erhalten und die Fehlermeldung verschwindet. Numerische Werte, Strings
     und Zahlen-Arrays bleiben unveraendert.
+
+    Auch ``tmp_parameters``: HyperSpy setzt nach jedem ``save()``
+    ``tmp_parameters.folder`` auf ein ``pathlib.Path``. Beim *naechsten*
+    Speichern derselben Session landet das ueber das eingebettete Modell
+    (Low-Loss-Referenz) in der Datei -> "could not write ... folder : ...".
     """
     import numpy as np
 
     for md in (getattr(sig, "original_metadata", None),
-               getattr(sig, "metadata", None)):
+               getattr(sig, "metadata", None),
+               getattr(sig, "tmp_parameters", None)):
         if md is None or not hasattr(md, "as_dictionary"):
             continue
 
