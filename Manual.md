@@ -991,9 +991,14 @@ ausgeschlossenen Bereiche (§7) weg.
      wurde (Fingerabdruck); „ROI gelöscht" / „Modell gelöscht", wenn es die
      ROI bzw. das Modell nicht mehr gibt — die Kurve bleibt trotzdem erhalten.
      Umbenennen einer ROI zieht ihre festgehaltenen Kurven mit.
-   - **„Normieren: Fläche Onset + … eV"** teilt jede Kurve durch die Fläche
-     ihrer Netto-Kante im Fenster (Standard +30 … +50 eV, hinter der
-     Feinstruktur und vor der nächsten Kante). Danach hat jede Kurve dort die
+   - **„Normieren"** teilt jede Kurve durch die Fläche ihrer Netto-Kante im
+     Fenster **„Fenster für <Element>: Onset … eV"** (hinter der Feinstruktur
+     und vor der nächsten Kante). Das Fenster wird **je Element gemerkt**, auch
+     über Programmstarts; im Auswahlfeld stehen die Elemente der gezeigten
+     Kurven. Standard: **+30 … +50 eV**, für **Mo** **+0 … +50 eV** (Mo-M₄,₅ ist
+     eine verzögerte Kante mit dem Maximum ~40 eV nach dem Onset; C-K bei
+     284 eV begrenzt nach oben). Für **S-L₂,₃** endet das Fenster am besten
+     bei ≈ 220 eV (Mo-M₅ ab 227 eV), z. B. +35 … +55 eV. Danach hat jede Kurve dort die
      Fläche 1; Unterschiede außerhalb des Fensters sind Unterschiede in der
      **Form** (Peaklagen, relative Peakhöhen) — unabhängig von Dicke und
      Elementmenge. Die Pixelzahl spielt keine Rolle (die Kurven sind schon
@@ -1006,7 +1011,8 @@ ausgeschlossenen Bereiche (§7) weg.
      sichtbar ist. Das Band ist nur Anzeige: Es landet weder
      im CSV noch im Figuren-Editor.
    - **„CSV …"** exportiert die angehakten Einträge: oben die Einstellungen, darunter
-     je Eintrag Energie- und Netto-Spalte (normiert, wenn Normieren an ist).
+     je Eintrag Energie- und Netto-Spalte (normiert, wenn Normieren an ist;
+     das verwendete Fenster je Eintrag steht in der Kopfzeile „Normierung").
      Für Abbildungen: Figuren-Editor des Plots.
 5. **Legende lesen.** Zu jeder Kurve stehen die **Pixelzahl** und ein **S/N**.
    Das S/N wird aus der Zählstatistik im Fenster 0–30 eV nach dem Onset

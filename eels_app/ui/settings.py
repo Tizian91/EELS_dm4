@@ -36,3 +36,20 @@ def remember_path(path: str, key: str = "data") -> None:
     folder = path if os.path.isdir(path) else os.path.dirname(path)
     if folder:
         _settings().setValue(f"paths/{key}", folder)
+
+
+def get_json(key: str, default=None):
+    """Beliebiger JSON-Wert unter ``values/<key>`` (Default bei Fehler)."""
+    import json
+    raw = _settings().value(f"values/{key}", "", type=str)
+    if not raw:
+        return default
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return default
+
+
+def set_json(key: str, value) -> None:
+    import json
+    _settings().setValue(f"values/{key}", json.dumps(value))

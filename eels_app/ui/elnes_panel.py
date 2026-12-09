@@ -16,6 +16,7 @@ from PyQt5.QtGui import QBrush, QColor, QIcon, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
@@ -75,7 +76,7 @@ class ElnesPanel(QWidget):
                                 "und die abgezogene Kurve mitzeigen.")
         self.chk_sub.toggled.connect(lambda *_: self.replot())
         opt.addWidget(self.chk_sub)
-        self.chk_norm = QCheckBox("Normieren: Fläche Onset +")
+        self.chk_norm = QCheckBox("Normieren")
         self.chk_norm.setToolTip(
             "Jede Kurve durch die Fläche ihrer Netto-Kante im Fenster "
             "(relativ zum Onset) teilen - macht ROIs unterschiedlicher Dicke "
@@ -83,6 +84,18 @@ class ElnesPanel(QWidget):
             "hinter der Feinstruktur liegen und vor der nächsten Kante enden.")
         self.chk_norm.toggled.connect(lambda *_: self.replot())
         opt.addWidget(self.chk_norm)
+        opt.addWidget(QLabel("Fenster für"))
+        self.norm_el = QComboBox()
+        self.norm_el.setToolTip(
+            "Das Normierfenster wird je Element gemerkt (auch über "
+            "Programmstarts): z. B. S-L2,3 +30…+50 eV, Mo-M4,5 (verzögerte "
+            "Kante) +0…+50 eV. Hier das Element wählen, dessen Fenster "
+            "bearbeitet wird.")
+        self.norm_el.currentIndexChanged.connect(lambda *_: self._norm_el_changed())
+        opt.addWidget(self.norm_el)
+        opt.addWidget(QLabel(": Onset"))
+        self._norm_windows = dict(settings.get_json("elnes_norm_windows", {})
+                                  or {})
         self.norm_lo = QDoubleSpinBox()
         self.norm_hi = QDoubleSpinBox()
         for sb, val in ((self.norm_lo, 30.0), (self.norm_hi, 50.0)):
@@ -163,14 +176,73 @@ class ElnesPanel(QWidget):
     def session(self):
         return self._get_session()
 
-    def norm_window(self) -> Optional[List[float]]:
+    def window_of(self, element: Optional[str]) -> List[float]:
+        """Gemerktes Normierfenster des Elements (sonst Standard)."""
+        w = self._norm_windows.get(element or "")
+        if w and len(w) == 2:
+            return sorted(float(v) for v in w)
+        return elmod.default_norm_window(element)
+
+    def norm_windows(self) -> Optional[dict]:
+        """``{element: fenster}`` der geplotteten Elemente, None = aus."""
         if not self.chk_norm.isChecked():
             return None
-        return [float(self.norm_lo.value()), float(self.norm_hi.value())]
+        els = {e.get("element") for e in self._plotted()}
+        return {el: self.window_of(el) for el in els}
+
+    def _norm_el_changed(self) -> None:
+        if self._filling:
+            return
+        lo, hi = self.window_of(self.norm_el.currentText())
+        for sb, v in ((self.norm_lo, lo), (self.norm_hi, hi)):
+            sb.blockSignals(True)
+            sb.setValue(v)
+            sb.blockSignals(False)
+        self.replot()
 
     def _norm_changed(self) -> None:
+        el = self.norm_el.currentText()
+        if el:
+            w = sorted([float(self.norm_lo.value()), float(self.norm_hi.value())])
+            if w != self.window_of(el):
+                self._norm_windows[el] = w
+                try:
+                    settings.set_json("elnes_norm_windows", self._norm_windows)
+                except Exception:  # noqa: BLE001 - nur Komfort
+                    pass
         if self.chk_norm.isChecked() or self.chk_norm_show.isChecked():
             self.replot()
+
+    def _plotted(self) -> List[dict]:
+        sess = self.session
+        held = [e for e in (elmod.entries(sess) if sess is not None else [])
+                if e.get("visible", True)]
+        return held + list(self._preview)
+
+    def _sync_norm_elements(self) -> None:
+        """Element-Auswahl des Normierfensters = Elemente im Plot."""
+        els = []
+        for e in self._plotted():
+            if e.get("element") and e["element"] not in els:
+                els.append(e["element"])
+        cur = self.norm_el.currentText()
+        if [self.norm_el.itemText(i) for i in range(self.norm_el.count())] == els:
+            return
+        was = self._filling
+        self._filling = True
+        try:
+            self.norm_el.clear()
+            self.norm_el.addItems(els)
+            if cur in els:
+                self.norm_el.setCurrentText(cur)
+        finally:
+            self._filling = was
+        if self.norm_el.currentText() != cur:
+            lo, hi = self.window_of(self.norm_el.currentText())
+            for sb, v in ((self.norm_lo, lo), (self.norm_hi, hi)):
+                sb.blockSignals(True)
+                sb.setValue(v)
+                sb.blockSignals(False)
 
     # ------------------------------------------------------------------
     # Vorschau
@@ -315,7 +387,9 @@ class ElnesPanel(QWidget):
             return
         settings.remember_path(path, "export")
         try:
-            n = elmod.write_csv(items, path, self.norm_window())
+            norm = ({e.get("element"): self.window_of(e.get("element"))
+                     for e in items} if self.chk_norm.isChecked() else None)
+            n = elmod.write_csv(items, path, norm)
         except ValueError as exc:
             QMessageBox.warning(self, "Hinweis", str(exc))
             return
@@ -359,21 +433,22 @@ class ElnesPanel(QWidget):
                     it.setIcon(_swatch(self._color_of(e)))
         finally:
             self._filling = was
+        self._sync_norm_elements()
         if not curves:
             self.canvas.clear()
             return
-        norm = self.norm_window()
+        norm = self.norm_windows()
         with_sub = self.chk_sub.isChecked()
         series, colors, styles = [], [], []
         for e, ls, label in curves:
             try:
-                y = elmod.normalized(e, norm)
+                y = elmod.normalized(e, elmod.window_for(e, norm))
             except ValueError as exc:
                 self.log(f"Normierung: {exc}")
                 y = elmod.normalized(e, None)
                 norm_e = None
             else:
-                norm_e = norm
+                norm_e = elmod.window_for(e, norm)
             snr = f", S/N {float(e['snr']):.0f}" if e.get("snr") is not None else ""
             series.append((e["energy"], y,
                            f"{label} ({e.get('n_pixels', '?')} px{snr})"))
@@ -409,11 +484,13 @@ class ElnesPanel(QWidget):
         onsets = [float(e.get("onset") or 0.0) for e, _, _ in curves]
         x_hi = max(onsets) + 35
         if self.chk_norm_show.isChecked():
-            lo, hi = sorted((float(self.norm_lo.value()),
-                             float(self.norm_hi.value())))
-            # +15 eV: naechste Kante (Marker) hinter dem Fenster sichtbar
-            x_hi = max(x_hi, max(onsets) + hi + 15)
-            for on in sorted({round(o, 1) for o in onsets}):
+            # je (Element, Onset) ein Band mit dem Fenster DIESES Elements
+            bands = {(e.get("element"), round(float(e.get("onset") or 0.0), 1))
+                     for e, _, _ in curves}
+            for el, on in sorted(bands, key=lambda b: b[1]):
+                lo, hi = self.window_of(el)
+                # +15 eV: naechste Kante (Marker) hinter dem Fenster sichtbar
+                x_hi = max(x_hi, on + hi + 15)
                 self.canvas.ax.axvspan(
                     on + lo, on + hi, color="0.5",
                     alpha=0.18 if self.chk_norm.isChecked() else 0.10,

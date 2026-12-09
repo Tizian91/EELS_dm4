@@ -535,6 +535,20 @@ class TestRoiTab(unittest.TestCase):
         p.chk_norm_show.setChecked(False)
         self.assertEqual(len(bands()), 0)
         self.assertEqual(len(p.canvas.current_spec()["series"]), n_series)
+        # Fenster je Element gemerkt (Standard S +30…+50, Mo +0…+50)
+        self.assertEqual(p.window_of("S"), [30.0, 50.0])
+        self.assertEqual(p.window_of("Mo"), [0.0, 50.0])
+        self.assertEqual(p.norm_el.currentText(), "S")
+        self.assertEqual(p.norm_lo.value(), 30.0)
+        p.norm_lo.setValue(20.0)
+        self.assertEqual(p.window_of("S"), [20.0, 50.0])
+        self.assertEqual(p.window_of("Mo"), [0.0, 50.0])
+        from eels_app.ui import settings as gs
+        self.assertEqual(gs.get_json("elnes_norm_windows")["S"], [20.0, 50.0])
+        p2 = type(p)(lambda: s, logs.append)          # neu geoeffnet: gemerkt
+        self.assertEqual(p2.window_of("S"), [20.0, 50.0])
+        p.chk_norm.setChecked(True)
+        self.assertEqual(p.norm_windows(), {"S": [20.0, 50.0]})
         # Speichern / Laden
         with tempfile.TemporaryDirectory() as d:
             elmod.save(s, d)

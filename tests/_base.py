@@ -28,6 +28,18 @@ if str(ROOT) not in sys.path:
 
 import eels_app  # noqa: E402,F401 - Nebeneffekt: dask/distributed-Fix
 
+# GUI-Einstellungen (QSettings) der Tests in eine temporaere INI-Datei lenken -
+# sonst lesen/schreiben Tests die echten Einstellungen des Benutzers
+# (z. B. gemerkte ELNES-Normierfenster, zuletzt genutzte Ordner).
+import tempfile as _tempfile  # noqa: E402
+
+from PyQt5.QtCore import QSettings as _QSettings  # noqa: E402
+
+from eels_app.ui import settings as _gui_settings  # noqa: E402
+
+_SETTINGS_INI = os.path.join(_tempfile.mkdtemp(prefix="eels_test_"), "gui.ini")
+_gui_settings._settings = lambda: _QSettings(_SETTINGS_INI, _QSettings.IniFormat)
+
 SAMPLE = ROOT / "Sample" / "0sccm_prestine"
 
 # Langsame (datenabhängige) Tests bei FAST=1 überspringen.

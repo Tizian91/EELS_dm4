@@ -116,6 +116,25 @@ def _collapse_to_1d(signal: Any) -> Tuple[np.ndarray, np.ndarray, str, str]:
     return x, y, xlabel, title
 
 
+def _staggered_label_y(energies, span: float, min_frac: float = 0.025,
+                       top: float = 0.98, step: float = 0.2,
+                       levels: int = 3) -> list:
+    """Hoehe (Achsenanteil) der Marker-Beschriftungen: liegen Kanten naeher als
+    ``min_frac`` der sichtbaren Breite beieinander, wird die naechste
+    Beschriftung eine Stufe tiefer gesetzt (zyklisch, ``levels`` Stufen) -
+    sonst ueberdecken sich z. B. Mo-M5/Mo-M4/S-L1 (227-229 eV)."""
+    out, prev, level = [], None, 0
+    gap = max(float(span), 1e-9) * min_frac
+    for e in energies:
+        if prev is not None and float(e) - prev < gap:
+            level = (level + 1) % levels
+        else:
+            level = 0
+        out.append(top - level * step)
+        prev = float(e)
+    return out
+
+
 class SpectrumCanvas(_CanvasBase):
     """Spektrum-Anzeige mit optionalem Energiebereichs-Selektor."""
 
@@ -399,11 +418,14 @@ class SpectrumCanvas(_CanvasBase):
         self._edge_artists = []
         if self._show_edges and self._edges:
             x0, x1 = self.ax.get_xlim()
-            for energy, label in self._edges:
-                if not (min(x0, x1) <= energy <= max(x0, x1)):
-                    continue
+            lo, hi = min(x0, x1), max(x0, x1)
+            visible = sorted((float(e), lbl) for e, lbl in self._edges
+                             if lo <= float(e) <= hi)
+            for energy, label, y in zip(
+                    [v[0] for v in visible], [v[1] for v in visible],
+                    _staggered_label_y([v[0] for v in visible], hi - lo)):
                 ln = self.ax.axvline(energy, color="0.4", lw=0.8, ls="--", alpha=0.7)
-                txt = self.ax.text(energy, 0.98, f" {label}", rotation=90,
+                txt = self.ax.text(energy, y, f" {label}", rotation=90,
                                    va="top", ha="left", fontsize=7, color="0.3",
                                    transform=self.ax.get_xaxis_transform())
                 self._edge_artists += [ln, txt]

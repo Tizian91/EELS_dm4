@@ -390,3 +390,14 @@ class TestPixelMapCheck(TestRoiMapMeanCurve):
         self.assertEqual(comp["n_pixels"], 2)
         self.assertEqual(comp["source"], "pca")
         self.assertEqual(comp["kind"], "pixel")
+
+
+class TestEdgeLabelStagger(unittest.TestCase):
+    def test_close_edges_get_lower_labels(self):
+        from eels_app.ui.mpl_canvas import _staggered_label_y
+        ys = _staggered_label_y([227.0, 228.0, 229.0, 284.0], span=80.0)
+        self.assertEqual(ys[0], 0.98)
+        self.assertLess(ys[1], ys[0])
+        self.assertLess(ys[2], ys[1])
+        self.assertEqual(ys[3], 0.98)          # weit weg -> wieder oben
+        self.assertEqual(_staggered_label_y([], 10.0), [])

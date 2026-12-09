@@ -24,6 +24,28 @@ from .session import EELSSession
 
 ELNES_FILE = "elnes.json"
 CURVE_KEYS = ("energy", "net", "data", "subtracted", "background")
+# Normierfenster (eV relativ zum Onset) je Element. Standard: hinter der
+# Feinstruktur. Mo-M4,5 ist eine verzoegerte Kante (Maximum ~40 eV nach dem
+# Onset, C-K bei 284 eV) - dort die ganze Kante bis vor C-K.
+DEFAULT_NORM_WINDOW = [30.0, 50.0]
+DEFAULT_NORM_WINDOWS = {"Mo": [0.0, 50.0]}
+
+
+def default_norm_window(element: Optional[str]) -> List[float]:
+    return list(DEFAULT_NORM_WINDOWS.get(element or "", DEFAULT_NORM_WINDOW))
+
+
+def window_for(e: Dict[str, Any], norm) -> Optional[List[float]]:
+    """Normierfenster fuer Eintrag ``e``: ``norm`` = None (keine Normierung),
+    ein Fenster fuer alle oder ein Dict ``{element: fenster}``."""
+    if not norm:
+        return None
+    if isinstance(norm, dict):
+        w = norm.get(e.get("element"))
+        return list(w) if w else default_norm_window(e.get("element"))
+    return list(norm)
+
+
 METHOD_LABELS = {"model": "Modell (voll − Element)",
                  "preedge": "Vorkanten-Power-Law"}
 
@@ -168,7 +190,7 @@ def write_csv(items: List[Dict[str, Any]], path: str,
 
     cols = []
     for e in items:
-        y = normalized(e, norm_window)
+        y = normalized(e, window_for(e, norm_window))
         cols.append((np.asarray(e["energy"], dtype=float), y))
     n = max((len(x) for x, _ in cols), default=0)
     meta_rows = [
@@ -183,8 +205,7 @@ def write_csv(items: List[Dict[str, Any]], path: str,
         ("Pixel", [str(e.get("n_pixels", "")) for e in items]),
         ("S/N", [_fmt(e.get("snr")) for e in items]),
         ("Onset (eV)", [_fmt(e.get("onset")) for e in items]),
-        ("Normierung", [(f"Fläche Onset+{norm_window[0]:g}…{norm_window[1]:g} eV"
-                         if norm_window else "keine") for e in items]),
+        ("Normierung", [_norm_text(window_for(e, norm_window)) for e in items]),
         ("Festgehalten", [e.get("held", "") for e in items]),
     ]
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
@@ -202,6 +223,13 @@ def write_csv(items: List[Dict[str, Any]], path: str,
                 row += ([_fmt(x[i]), _fmt(y[i])] if i < len(x) else ["", ""])
             w.writerow(row)
     return len(items)
+
+
+def _norm_text(w) -> str:
+    if not w:
+        return "keine"
+    lo, hi = sorted(float(v) for v in w)
+    return f"Fläche Onset{lo:+g}…{hi:+g} eV"
 
 
 def _fmt(v) -> str:
