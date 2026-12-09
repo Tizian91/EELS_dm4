@@ -379,7 +379,7 @@ class InspectTab(QWidget):
 
         def fn():
             from ..core import quantification as q
-            return q.fit_roi(
+            res = q.fit_roi(
                 self.session, x0, y0, x1, y1,
                 elements=cfg["elements"], gos=cfg["gos"],
                 fit_ranges=cfg["fit_ranges"] or None,
@@ -393,8 +393,27 @@ class InspectTab(QWidget):
                 free_edge_onsets=cfg.get("free_edge_onsets"),
                 reference=cfg.get("reference"),
                 with_background=True)
+            # Gegenprobe: was liefert die KARTE dieses Modells im selben ROI?
+            try:
+                cmp = q.compare_roi_fit_with_map(
+                    res[0], res[1],
+                    q.roi_map_composition(
+                        self.session, cfg_name, x0, y0, x1, y1,
+                        exclude=cfg["exclude"], k_factors=cfg["k_factors"]))
+            except Exception:  # noqa: BLE001 - Gegenprobe ist optional
+                cmp = None
+            if cmp:
+                self.session.record(
+                    "roi_map_check", "ROI fit (raw sum) vs. map mean",
+                    model=cfg_name, map_source=cmp["map"]["source"],
+                    region=q._region_label(x0, y0, x1, y1),
+                    at_percent_roi_fit=res[0],
+                    at_percent_map=cmp["map"]["at"],
+                    difference=cmp["delta"], flagged=cmp["flagged"])
+            return res, cmp
 
-        def on_done(res):
+        def on_done(out):
+            res, cmp = out
             comp, comp_std, hl, mdl, bg = res
             series = [(hl, "HL (ROI-Mittel)"), (mdl, "Modell")]
             styles = ["-", "-"]
@@ -410,7 +429,21 @@ class InspectTab(QWidget):
             self.canvas_curves.set_span_active(self.chk_inspector.isChecked())
             txt = "   ".join(f"{el}: {v:.1f} ± {comp_std.get(el, 0.0):.1f}"
                              for el, v in comp.items())
-            self.lbl_roi.setText(f"ROI at% ({cfg_name}):  {txt}")
+            label = f"ROI at% ({cfg_name}, Fit der Rohdaten-Summe):  {txt}"
+            if cmp:
+                src = "PCA" if cmp["map"]["source"] == "pca" else "Roh"
+                mtxt = "   ".join(
+                    f"{el}: {cmp['map']['at'][el]:.1f} ({d:+.1f})"
+                    for el, d in cmp["delta"].items())
+                verdict = (
+                    "ACHTUNG, Abweichung bei " + ", ".join(cmp["flagged"])
+                    + " - die Karte verfaelscht hier die Zahlen."
+                    if cmp["flagged"] else "Karte stimmt mit dem ROI-Fit ueberein.")
+                label += (f"\nKarte ({src}-Daten) im selben ROI:  {mtxt}   "
+                          f"→ {verdict}")
+                self.log(f"ROI-Gegenprobe Karte ({src}) vs. ROI-Fit: {mtxt}. "
+                         f"{verdict}")
+            self.lbl_roi.setText(label)
             self.log(f"ROI-Fit fertig (Modell '{cfg_name}'): {txt}")
 
         self.run_async(fn, on_done, "Fitte ROI-Spektrum ...")

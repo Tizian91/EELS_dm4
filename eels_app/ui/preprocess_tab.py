@@ -197,6 +197,14 @@ class PreprocessTab(QWidget):
             "EELS sind Poisson-Zaehldaten -> normalize_poissonian_noise=True ist "
             "die korrekte Gewichtung. Nur abschalten, wenn du weisst, was du tust.")
         fp.addRow(self.pca_normalize)
+        self.pca_e_start = self._spin(0.0, 0, 20000, decimals=1)
+        self.pca_e_start.setSpecialValueText("(ganzes Spektrum)")
+        self.pca_e_start.setToolTip(
+            "Kanaele unterhalb dieser Energie nicht zerlegen - z. B. um eine "
+            "Artefakt-Spitze ganz am Spektrumanfang (Detektorrand, Rand nach "
+            "dem ZLP-Alignment) auszuschliessen, die sonst eine eigene "
+            "Komponente beansprucht. Diese Kanaele bleiben im PCA-Signal roh.")
+        fp.addRow("PCA ab (eV)", self.pca_e_start)
         self.btn_pca_decomp = QPushButton("PCA-Zerlegung berechnen")
         self.btn_pca_decomp.clicked.connect(self._pca_decompose)
         self.btn_pca_decomp.setToolTip(
@@ -545,6 +553,7 @@ class PreprocessTab(QWidget):
 
         def on_done(_session):
             self._plot_thickness_maps()
+            self._refresh_pca_metrics()
             txt = f"t/lambda: {self.session.results.get('t_lambda_mean'):.4f}"
             if "t_mean_nm" in self.session.results:
                 txt += f"   |   t: {self.session.results['t_mean_nm']:.2f} nm"
@@ -582,9 +591,11 @@ class PreprocessTab(QWidget):
             self._warn("Bitte zuerst ein High-Loss-Signal laden.")
             return
         normalize = self.pca_normalize.isChecked()
+        e_start = self.pca_e_start.value() or None
 
         def fn():
-            pp.pca_decompose(self.session, normalize_poisson=normalize)
+            pp.pca_decompose(self.session, normalize_poisson=normalize,
+                             e_start=e_start)
             scree = pp.pca_scree_analysis(self.session)
             try:
                 metrics = pp.pca_component_metrics(self.session)
@@ -667,6 +678,19 @@ class PreprocessTab(QWidget):
         self._plot_pca_metrics()
         self._plot_pca_components()
 
+    def _refresh_pca_metrics(self) -> None:
+        """Kennzahlen neu (z. B. nach der Dicke -> Dicken-Korrelation)."""
+        if self._pca_metrics is None or getattr(
+                self.session, "_pca_signal", None) is None:
+            return
+        try:
+            self._pca_metrics = pp.pca_component_metrics(self.session)
+        except Exception:  # noqa: BLE001
+            return
+        self._update_pca_hint()
+        self._plot_pca_metrics()
+        self._plot_pca_components()
+
     def _apply_pca_suggestion(self) -> None:
         m = self._pca_metrics
         if m:
@@ -681,8 +705,15 @@ class PreprocessTab(QWidget):
             parts.append(f"Rauschschwelle: n = {sc['floor_n']}")
         if sc.get("elbow_n") is not None:
             parts.append(f"Knick: n = {sc['elbow_n']}")
-        self.lbl_pca_hint.setText(
-            "Hinweise - " + ", ".join(parts) if parts else "")
+        txt = "Hinweise - " + ", ".join(parts) if parts else ""
+        tr = m.get("thickness_r") if m else None
+        if tr is not None:
+            dom = [str(i + 1) for i, r in enumerate(tr[:m["suggested_n"]])
+                   if np.isfinite(r) and abs(r) > 0.7]
+            if dom:
+                txt += (f". Dickengepraegt (|r| > 0,7 mit t/lambda): "
+                        f"#{', #'.join(dom)}")
+        self.lbl_pca_hint.setText(txt)
         self.btn_pca_suggest.setEnabled(bool(m))
         if m:
             self.btn_pca_suggest.setText(
@@ -725,10 +756,14 @@ class PreprocessTab(QWidget):
             self.canvas_pca_metrics.clear()
             return
         idx = m["index"]
+        series = [
+            (idx, m["spatial"], "Karte: Nachbar-Korrelation (Hauptkriterium)"),
+            (idx, m["spectral"], "Spektrum: Kanal-Korrelation (Zusatzindiz)")]
+        if m.get("thickness_r") is not None:
+            series.append((idx, np.abs(m["thickness_r"]),
+                           "|Korrelation der Karte mit t/lambda|"))
         self.canvas_pca_metrics.plot_xy_multi(
-            [(idx, m["spatial"], "Karte: Nachbar-Korrelation (Hauptkriterium)"),
-             (idx, m["spectral"], "Spektrum: Kanal-Korrelation (Zusatzindiz)")],
-            xlabel="Komponente", ylabel="Korrelation r")
+            series, xlabel="Komponente", ylabel="Korrelation r")
         ax = self.canvas_pca_metrics.ax
         lines = ax.get_lines()
         ax.axhline(m["thr_spatial"], color=lines[0].get_color(), ls=":", lw=1,
@@ -947,6 +982,7 @@ class PreprocessTab(QWidget):
         n = pca_p.get("n_components")
         if pca_p.get("normalize_poisson") is not None:
             self.pca_normalize.setChecked(bool(pca_p["normalize_poisson"]))
+        self.pca_e_start.setValue(float(pca_p.get("e_start") or 0.0))
         if self.session.signal_hl_pca is not None:
             if n:
                 self.pca_n.setValue(int(n))

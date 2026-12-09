@@ -57,6 +57,7 @@ class PCAComponentCanvas(_CanvasBase):
         sp = metrics.get("spatial") if metrics else None
         sc = metrics.get("spectral") if metrics else None
         structured = metrics.get("structured") if metrics else None
+        tr = metrics.get("thickness_r") if metrics else None
         for r, c in enumerate(comps):
             i = c["index"]
             keep = i <= n_keep
@@ -65,8 +66,11 @@ class PCAComponentCanvas(_CanvasBase):
             info = ""
             if sp is not None and i - 1 < len(sp):
                 verdict = ("Struktur" if structured[i - 1] else "kein Muster")
+                thick = ""
+                if tr is not None and i - 1 < len(tr) and np.isfinite(tr[i - 1]):
+                    thick = f", r Dicke {tr[i - 1]:+.2f}"
                 info = (f"  |  r räumlich {sp[i - 1]:.2f}, "
-                        f"r spektral {sc[i - 1]:.2f}  →  {verdict}")
+                        f"r spektral {sc[i - 1]:.2f}{thick}  →  {verdict}")
 
             ax_m = self.figure.add_subplot(gs[r, 0])
             load = np.asarray(c["loading"], dtype=float)

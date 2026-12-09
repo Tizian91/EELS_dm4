@@ -198,7 +198,10 @@ die rauschdominierten weg. **Das Rohsignal bleibt unangetastet** — das entraus
 Signal wird separat gehalten und ist überall optional zuschaltbar.
 
 1. **„PCA-Zerlegung berechnen"** — zerlegt das HL-SI (Poisson-Normierung für
-   Zähldaten ist Standard). Rechnet noch nichts um.
+   Zähldaten ist Standard). Rechnet noch nichts um. **„PCA ab (eV)"** schließt
+   optional die ersten Kanäle aus — sinnvoll, wenn eine Komponente nur aus einer
+   Spitze ganz am Spektrumanfang besteht (Detektorrand oder Rand nach dem
+   ZLP-Alignment). Diese Kanäle bleiben im PCA-Signal roh.
 2. **n bestimmen.** Unter dem Feld *Komponenten n* stehen drei automatische
    Hinweise; **„Vorschlag übernehmen"** setzt n auf das Struktur-Kriterium.
    Zur Kontrolle gibt es drei Reiter (die rote Linie markiert jeweils das
@@ -218,6 +221,11 @@ Signal wird separat gehalten und ist überall optional zuschaltbar.
      daraus der Vorschlag: n endet vor den ersten zwei strukturlosen Karten).
      *Spektrum:* Korrelation benachbarter Kanäle — nur Zusatzindiz, weil der
      Detektor auch Rauschen über Nachbarkanäle etwas verschmiert.
+     *Dicke* (nur wenn die t/λ-Karte bestimmt ist, §3): Korrelation der Karte
+     mit t/λ. Die stärksten Komponenten sind fast immer **dickengeprägt**
+     (Intensität, Mehrfachstreuung) — das ist echtes Signal und gehört zum
+     Entrauschen dazu, ist aber **keine chemische Phase**. Komponenten mit
+     Struktur, aber kleiner Dicken-Korrelation sind die chemisch interessanten.
    Im Zweifel **1–2 Komponenten mehr** nehmen: etwas mehr Restrauschen schadet
    weniger als eine weggeschnittene echte Komponente.
 3. **Komponenten n** wählen → **„Entrauschtes HL rekonstruieren"**.
@@ -741,6 +749,18 @@ das ROI zu **einem** Spektrum und fittet es frisch mit den **Einstellungen des
 Quantifizierungs-Reiters** — z. B. **mit Feinstruktur** oder um gezielt einen
 kleinen Bereich zu quantifizieren. Rechts Daten + Modell, daneben die **at% ± σ**
 des Bereichs (σ aus der Fit-Standardabweichung — je kleiner, desto verlässlicher).
+
+**Gegenprobe Karte ↔ ROI-Fit (automatisch).** Ist das gewählte Modell bereits als
+**Karte** gefittet, steht unter dem Ergebnis zusätzlich, welche Zusammensetzung
+**die Karte im selben ROI** liefert — mit Differenz in Klammern und der Angabe,
+ob die Karte auf **Roh-** oder **PCA-Daten** gefittet wurde. Der ROI-Fit läuft
+immer auf den **aufsummierten Rohdaten** und ist damit die Referenz: viel Signal,
+keine PCA. Die Karten-Zahl wird passend dazu aus den im ROI **gemittelten
+Intensitäten** gebildet (nicht als Mittel der Pixel-at%). Weicht ein Element um
+mehr als **2 at%** bzw. **2σ** ab, erscheint eine Warnung: Dann verfälscht der
+Pixel-Fit die Zahlen — bei PCA-Karten typischerweise, weil PCA schwache Kanten
+geglättet/verschoben hat, bei Rohkarten, weil das Einzelpixel zu wenig Signal hat.
+Am besten ein ROI in einem homogenen Bereich wählen. Ergebnis steht auch im Protokoll.
 
 > **Ein** Spektrum, **eine** Zusammensetzung. Für eine **Orts-Karte** des Bereichs
 > ist der Reiter **„ROI-Karten"** zuständig (§8a) — nicht verwechseln.

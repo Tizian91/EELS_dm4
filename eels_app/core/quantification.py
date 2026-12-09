@@ -1163,6 +1163,79 @@ def fit_roi(session: EELSSession, x0, y0, x1, y1, elements: List[str],
     return comp, comp_std, hl, model_sig
 
 
+def roi_map_composition(session: EELSSession, model_name: str,
+                        x0, y0, x1, y1,
+                        exclude: Optional[List[str]] = None,
+                        k_factors: Optional[Dict[str, float]] = None
+                        ) -> Optional[Dict[str, Any]]:
+    """Zusammensetzung, die die KARTE eines Modells fuer ein ROI liefert.
+
+    Gegenprobe zum ROI-Fit (Fit des aufsummierten Roh-Spektrums): Die
+    Kanten-Intensitaeten der Karte werden im ROI gemittelt und erst DANN zu at%
+    normiert - das entspricht dem Fit des Mittelspektrums (Intensitaet ist
+    linear im Spektrum), anders als das Mittel der pixelweisen at%-Werte.
+
+    Weichen beide deutlich ab, verfaelscht der Pixel-Fit die Zahlen (bei einer
+    Karte auf PCA-Daten: PCA hat Signal verschoben/geglaettet; bei Rohdaten:
+    Pixel-Fits mit zu wenig Signal sind verzerrt).
+
+    Rueckgabe ``{"at": {el: at%}, "source": "raw"|"pca", "n_pixels": int,
+    "model": name}`` oder ``None``, wenn das Modell nicht als Karte gefittet ist.
+    """
+    maps = element_intensity_maps_for(session, model_name)
+    if not maps or session.signal_hl is None:
+        return None
+    _crop, (a, c, b, d) = _roi_slice(session.signal_hl, x0, y0, x1, y1)
+    exclude = set(exclude or [])
+    k = k_factors or {}
+    means: Dict[str, float] = {}
+    n_pix = 0
+    for el, im in maps.items():
+        if el in exclude:
+            continue
+        data = np.asarray(im.data, dtype=float)
+        if data.ndim != 2:
+            return None
+        roi = data[c:d, a:b]
+        if roi.size == 0:
+            return None
+        n_pix = int(np.isfinite(roi).sum())
+        means[el] = float(np.nanmean(roi)) * float(k.get(el, 1.0))
+    total = sum(means.values())
+    if not means or not np.isfinite(total) or total <= 0:
+        return None
+    mi = session.get_model_instance(model_name)
+    return {
+        "at": {el: 100.0 * v / total for el, v in means.items()},
+        "source": getattr(mi, "source_signal", "raw"),
+        "n_pixels": n_pix,
+        "model": model_name,
+    }
+
+
+def compare_roi_fit_with_map(roi_at: Dict[str, float],
+                             roi_sigma: Dict[str, float],
+                             map_comp: Optional[Dict[str, Any]],
+                             tol_at: float = 2.0) -> Optional[Dict[str, Any]]:
+    """Vergleicht ROI-Fit (roh) und Karten-Mittel je Element.
+
+    Ein Element gilt als abweichend, wenn |Karte - ROI-Fit| groesser ist als
+    ``max(tol_at, 2 sigma_ROI)`` at%. Rueckgabe ``{"delta": {el: Karte-Fit},
+    "flagged": [el, ...], "map": map_comp}``.
+    """
+    if not map_comp:
+        return None
+    delta, flagged = {}, []
+    for el, v in roi_at.items():
+        if el not in map_comp["at"]:
+            continue
+        dv = float(map_comp["at"][el]) - float(v)
+        delta[el] = dv
+        if abs(dv) > max(tol_at, 2.0 * float(roi_sigma.get(el, 0.0) or 0.0)):
+            flagged.append(el)
+    return {"delta": delta, "flagged": flagged, "map": map_comp}
+
+
 def _mlls_record(reference: Any) -> Dict[str, Any]:
     from . import mlls
     return mlls.record_info(reference)

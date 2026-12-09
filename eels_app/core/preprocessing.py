@@ -269,6 +269,7 @@ def pca_decompose(
     session: EELSSession,
     normalize_poisson: bool = True,
     algorithm: str = "SVD",
+    e_start: Optional[float] = None,
 ) -> EELSSession:
     """Fuehrt die PCA-Zerlegung auf dem High-Loss-Signal aus.
 
@@ -284,6 +285,12 @@ def pca_decompose(
         die korrekte Gewichtung. (Vertraegt sich NICHT mit ``centre``.)
     algorithm:
         HyperSpy-Zerlegungsalgorithmus (Standard ``"SVD"`` = klassische PCA).
+    e_start:
+        Optional: Kanaele unterhalb dieser Energie (eV) NICHT zerlegen. Gedacht
+        fuer Artefakte am Spektrumanfang (Detektorrand, Rand nach dem ZLP-
+        Alignment), die sonst eine eigene Komponente beanspruchen. Bei der
+        Rekonstruktion bleiben diese Kanaele unveraendert (Rohdaten), damit das
+        PCA-Signal dieselbe Form wie das Rohsignal behaelt.
     """
     if session.signal_hl is None:
         raise ValueError("Kein High-Loss-Signal geladen.")
@@ -294,7 +301,17 @@ def pca_decompose(
             "navigation_size > 1)."
         )
     # Auf einer Kopie arbeiten - das Rohsignal bleibt unangetastet.
-    work = sig.deepcopy()
+    ax = sig.axes_manager.signal_axes[0]
+    e_used = None
+    if e_start is not None and float(e_start) > float(ax.axis[0]):
+        if float(e_start) >= float(ax.axis[-1]) - 10 * abs(float(ax.scale)):
+            raise ValueError(
+                f"PCA-Startenergie {e_start} eV liegt (fast) am Spektrumende "
+                f"({ax.axis[-1]:.1f} eV).")
+        work = sig.isig[float(e_start):].deepcopy()
+        e_used = float(work.axes_manager.signal_axes[0].axis[0])
+    else:
+        work = sig.deepcopy()
     work.decomposition(
         normalize_poissonian_noise=bool(normalize_poisson),
         algorithm=algorithm,
@@ -305,9 +322,13 @@ def pca_decompose(
         "algorithm": algorithm,
         "n_components": None,
     }
+    if e_used is not None:
+        session.pca_params["e_start"] = e_used
     session.add_log(
         f"PCA-Zerlegung ({algorithm}, Poisson-Normierung="
-        f"{bool(normalize_poisson)}) auf dem High-Loss-Signal."
+        f"{bool(normalize_poisson)}"
+        + (f", ab {e_used:.1f} eV" if e_used is not None else "")
+        + ") auf dem High-Loss-Signal."
     )
     return session
 
@@ -340,7 +361,18 @@ def pca_reconstruct(session: EELSSession, n_components: int) -> EELSSession:
     n = int(n_components)
     if n < 1:
         raise ValueError("n_components muss >= 1 sein.")
-    session.signal_hl_pca = session._pca_signal.get_decomposition_model(n)
+    rec = session._pca_signal.get_decomposition_model(n)
+    full = session.signal_hl
+    n_skip = int(full.data.shape[-1]) - int(rec.data.shape[-1])
+    if n_skip > 0:
+        # Zerlegung lief erst ab e_start: die Kanaele davor bleiben roh, damit
+        # Roh- und PCA-Signal dieselbe Energieachse haben.
+        out = full.deepcopy()
+        out.data = out.data.astype(rec.data.dtype, copy=False)
+        out.data[..., n_skip:] = rec.data
+        out.metadata.General.title = rec.metadata.General.title
+        rec = out
+    session.signal_hl_pca = rec
     if not isinstance(session.pca_params, dict):
         session.pca_params = {}
     session.pca_params["n_components"] = n
@@ -352,6 +384,8 @@ def pca_reconstruct(session: EELSSession, n_components: int) -> EELSSession:
                    algorithm=session.pca_params.get("algorithm"),
                    poisson_normalization=session.pca_params.get(
                        "normalize_poisson"),
+                   **({"start_energy_eV": session.pca_params["e_start"]}
+                      if session.pca_params.get("e_start") is not None else {}),
                    n_components=n,
                    **({"assessment": dict(session.pca_params["assessment"])}
                       if session.pca_params.get("assessment") else {}))
@@ -536,6 +570,11 @@ def pca_component_metrics(session: EELSSession,
     - ``structured``: Bool je Komponente (raeumlich ueber Schwelle).
     - ``suggested_n``: Komponenten vor dem ersten Paar aufeinanderfolgender
       strukturloser Komponenten.
+    - ``thickness_r``: Pearson-Korrelation jeder Loading-Karte mit der
+      t/lambda-Karte (``None``, wenn keine passende Dicken-Karte vorliegt).
+      Das Vorzeichen einer Komponente ist willkuerlich -> |r| beurteilen;
+      |r| gross = Komponente beschreibt vor allem Dickeneffekte (Intensitaet,
+      Mehrfachstreuung), nicht Chemie.
     """
     import numpy as np
 
@@ -543,8 +582,12 @@ def pca_component_metrics(session: EELSSession,
     n_tot = int(work.learning_results.factors.shape[1])
     k = int(max(1, min(n_max, n_tot)))
     comps = pca_component_data(session, range(1, k + 1))
+    t_map = _thickness_array(session, comps[0]["loading"].shape if comps else None)
+    thickness_r = [] if t_map is not None else None
     spatial, spectral, npairs = [], [], 0
     for c in comps:
+        if t_map is not None:
+            thickness_r.append(pearson(c["loading"], t_map))
         r, n_p = neighbour_correlation(c["loading"])
         spatial.append(r)
         npairs = max(npairs, n_p)
@@ -578,7 +621,36 @@ def pca_component_metrics(session: EELSSession,
         "structured": structured,
         "suggested_n": suggested,
         "n_pairs": int(npairs),
+        "thickness_r": (np.asarray(thickness_r, dtype=float)
+                        if thickness_r is not None else None),
     }
+
+
+def _thickness_array(session: EELSSession, shape) -> Optional[Any]:
+    """t/lambda-Karte als Array, nur wenn sie zur Navigationsform passt."""
+    import numpy as np
+
+    t = getattr(session, "thickness_tlambda", None)
+    if t is None or shape is None:
+        return None
+    arr = np.asarray(getattr(t, "data", t), dtype=float)
+    want = tuple(d for d in shape if d != 1)
+    arr = np.squeeze(arr)
+    return arr.reshape(shape) if arr.shape == want else None
+
+
+def pearson(a, b) -> float:
+    """Pearson-Korrelation zweier gleich grosser Arrays (NaN ignoriert)."""
+    import numpy as np
+
+    a = np.ravel(np.asarray(a, dtype=float))
+    b = np.ravel(np.asarray(b, dtype=float))
+    m = np.isfinite(a) & np.isfinite(b)
+    if m.sum() < 3:
+        return float("nan")
+    a, b = a[m] - a[m].mean(), b[m] - b[m].mean()
+    den = float(np.sqrt((a * a).sum() * (b * b).sum()))
+    return float((a * b).sum() / den) if den > 0 else float("nan")
 
 
 def pca_residual_analysis(session: EELSSession, e_range=None,
@@ -612,6 +684,10 @@ def pca_residual_analysis(session: EELSSession, e_range=None,
     ax = raw_sig.axes_manager.signal_axes[0]
     energy = np.asarray(ax.axis, dtype=float)
     sel = slice(None)
+    e_pca = (session.pca_params or {}).get("e_start")
+    if e_range is None and e_pca is not None:
+        # Kanaele vor dem PCA-Start sind roh (Residuum 0) -> nicht mitteln.
+        e_range = (float(e_pca), float(energy[-1]))
     if e_range is not None:
         lo, hi = float(min(e_range)), float(max(e_range))
         m = (energy >= lo) & (energy <= hi)

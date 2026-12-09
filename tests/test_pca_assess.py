@@ -107,6 +107,61 @@ class TestPCAAssessment(unittest.TestCase):
         self.assertEqual(_pca_hint_de({}), "")
 
 
+class TestPCAStartEnergyAndThickness(unittest.TestCase):
+    def test_start_energy_keeps_shape(self):
+        sess = _synthetic_session()
+        pp.pca_decompose(sess, e_start=150.0)
+        self.assertAlmostEqual(sess.pca_params["e_start"], 150.0, delta=2.0)
+        comps = pp.pca_component_data(sess, [1])
+        self.assertGreaterEqual(comps[0]["energy"][0], 148.0)
+        pp.pca_reconstruct(sess, 3)
+        raw, rec = sess.signal_hl.data, sess.signal_hl_pca.data
+        self.assertEqual(raw.shape, rec.shape)
+        n_skip = raw.shape[-1] - comps[0]["energy"].size
+        self.assertGreater(n_skip, 0)
+        np.testing.assert_allclose(rec[..., :n_skip], raw[..., :n_skip])
+        r = pp.pca_residual_analysis(sess)
+        self.assertGreaterEqual(r["e_range"][0], 148.0)
+        with self.assertRaises(ValueError):
+            pp.pca_decompose(sess, e_start=10_000.0)
+
+    def test_thickness_correlation(self):
+        sess = _synthetic_session()
+        m = pp.pca_component_metrics(sess)
+        self.assertIsNone(m["thickness_r"])
+        yy, xx = np.mgrid[0:30, 0:40]
+        sess.thickness_tlambda = 0.5 + xx / 40.0
+        m = pp.pca_component_metrics(sess)
+        self.assertGreater(abs(m["thickness_r"][0]), 0.8)
+        sess.thickness_tlambda = np.ones((3, 3))  # falsche Form -> ignoriert
+        self.assertIsNone(pp.pca_component_metrics(sess)["thickness_r"])
+
+
+class TestROIMapCheck(unittest.TestCase):
+    def test_map_composition_and_compare(self):
+        from unittest import mock
+
+        from eels_app.core import quantification as q
+
+        sess = _synthetic_session()
+        mo = np.full((30, 40), 1.0)
+        s_ = np.full((30, 40), 2.0)
+        s_[0:10, 0:10] = 8.0  # ausserhalb des ROI anders
+        with mock.patch.object(q, "element_intensity_maps_for",
+                               return_value={"Mo": mo, "S": s_}):
+            comp = q.roi_map_composition(sess, sess.active_model_name(),
+                                         20, 15, 39, 29)
+        self.assertAlmostEqual(comp["at"]["Mo"], 100 / 3, places=6)
+        self.assertEqual(comp["n_pixels"], 20 * 15)
+        ok = q.compare_roi_fit_with_map({"Mo": 33.0, "S": 67.0},
+                                        {"Mo": 0.5, "S": 0.5}, comp)
+        self.assertEqual(ok["flagged"], [])
+        bad = q.compare_roi_fit_with_map({"Mo": 40.0, "S": 60.0},
+                                         {"Mo": 0.5, "S": 0.5}, comp)
+        self.assertEqual(sorted(bad["flagged"]), ["Mo", "S"])
+        self.assertIsNone(q.compare_roi_fit_with_map({"Mo": 1}, {}, None))
+
+
 class TestPCAGui(unittest.TestCase):
     def test_tab_flow(self):
         app = _base.qapp()

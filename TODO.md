@@ -30,6 +30,27 @@ Priorisierte Wunschliste (Stand aktuelle Sitzung). Status: [ ] offen,
       Zusammensetzung. *(teilweise: CSV hat Median, angezeigter Mittelwert
       respektiert die Vakuum-Maske; GUI-Median-Umschaltung + ROI-Statistik folgen)*
 
+## PCA (Bewertung + Interpretation)
+- [x] **PCA-Bewertung** — Struktur-Kriterium, Gavish-Donoho-Rauschschwelle,
+      Knick, Reiter PCA-Kennzahlen / PCA-Komponenten / PCA-Residuum.
+- [x] **PCA ab (eV)** — Artefakt-Kanäle am Spektrumanfang von der Zerlegung
+      ausschließen (bleiben im PCA-Signal roh).
+- [x] **Dicken-Korrelation je Komponente** (Loading vs. t/λ) in Galerie,
+      Kennzahlen und Hinweis.
+- [x] **ROI-Gegenprobe** — Karte (Roh/PCA) vs. Fit der Rohdaten-Summe im
+      selben ROI, Warnung bei > 2 at% bzw. 2σ.
+- [ ] **Stabilitätstest n vs. n+2** — Elementkarten/at% mit beiden n rechnen,
+      Differenzkarte; strukturlos → n reicht.
+- [ ] **Drift-Hinweis** — Factor vs. Ableitung des Mittelspektrums korrelieren
+      → „Energie-Alignment empfohlen".
+- [ ] **Pixelweise Normierung vor der PCA** (Vorkantenfenster oder LL-Intensität)
+      → Dicke dominiert die Komponenten weniger.
+- [ ] **Fourier-Ratio-Dekonvolution des HL** — entfernt Mehrfachstreuung
+      (physikalisch sauberster Weg gegen Dickeneffekte).
+- [ ] **NMF/BSS** auf den ersten n Komponenten — besser deutbare Komponenten.
+- [ ] PCA-Galerie/Residuum-Plots im Figuren-Editor bearbeitbar machen.
+- [ ] Echter (kleiner) Datensatz als Testfall (`Sample/` fehlt im Repo).
+
 ## Später (bewusst zurückgestellt)
 - [ ] **Multiprocessing-Kartenfit über Bild-Kacheln** — Fit ist single-threaded;
       Kacheln auf mehrere Prozesse. **Zurückgestellt (hohes Risiko):** HyperSpy-
