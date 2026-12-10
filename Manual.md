@@ -1068,6 +1068,10 @@ ausgeschlossenen Bereiche (§7) weg.
    - **„CSV …"** exportiert die angehakten Einträge: oben die Einstellungen, darunter
      je Eintrag Energie- und Netto-Spalte (normiert, wenn Normieren an ist;
      das verwendete Fenster je Eintrag steht in der Kopfzeile „Normierung").
+     Ist **„Daten + abgezogene Kurven"** angehakt, kommen je Eintrag die Spalten
+     **Daten**, **abgezogen** und (Methode Modell) **Untergrund** dazu – mit
+     demselben Normierfaktor wie die Netto-Kurve, sodass Netto = Daten − abgezogen
+     auch in der Datei gilt. Die Kopfzeile „Kurven" nennt die enthaltenen Spalten.
      Für Abbildungen: Figuren-Editor des Plots.
 5. **Legende lesen.** Zu jeder Kurve stehen die **Pixelzahl** und ein **S/N**.
    Das S/N wird aus der Zählstatistik im Fenster 0–30 eV nach dem Onset

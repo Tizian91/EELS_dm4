@@ -181,18 +181,32 @@ def normalized(e: Dict[str, Any], window: Optional[List[float]] = None,
 # ----------------------------------------------------------------------
 # Export
 # ----------------------------------------------------------------------
+SUB_CURVES = (("data", "Daten"), ("subtracted", "abgezogen"),
+              ("background", "Untergrund"))
+
+
 def write_csv(items: List[Dict[str, Any]], path: str,
-              norm_window: Optional[List[float]] = None) -> int:
+              norm_window: Optional[List[float]] = None,
+              with_sub: bool = False) -> int:
     """Netto-Kanten als CSV (Semikolon, deutsches Komma). Je Eintrag eine
     Energie- und eine Netto-Spalte (Energieachsen koennen sich
-    unterscheiden); darueber Kopfzeilen mit den Einstellungen."""
+    unterscheiden); darueber Kopfzeilen mit den Einstellungen.
+
+    ``with_sub``: zusaetzlich Daten, abgezogene Kurve und Untergrund je
+    Eintrag (soweit vorhanden), mit demselben Normierfaktor wie die Netto-
+    Kurve - Netto = Daten − abgezogen bleibt so erhalten."""
     import csv
 
-    cols = []
+    cols = []      # je Eintrag: (x, [(titel, y), ...])
     for e in items:
-        y = normalized(e, window_for(e, norm_window))
-        cols.append((np.asarray(e["energy"], dtype=float), y))
+        win = window_for(e, norm_window)
+        ys = [(f"Netto · {e.get('label', '')}", normalized(e, win))]
+        if with_sub:
+            ys += [(f"{lbl} · {e.get('label', '')}", normalized(e, win, k))
+                   for k, lbl in SUB_CURVES if e.get(k) is not None]
+        cols.append((np.asarray(e["energy"], dtype=float), ys))
     n = max((len(x) for x, _ in cols), default=0)
+    widths = [1 + len(ys) for _, ys in cols]
     meta_rows = [
         ("Name", [e.get("label", "") for e in items]),
         ("ROI", [e.get("roi", "") for e in items]),
@@ -207,20 +221,25 @@ def write_csv(items: List[Dict[str, Any]], path: str,
         ("Onset (eV)", [_fmt(e.get("onset")) for e in items]),
         ("Normierung", [_norm_text(window_for(e, norm_window)) for e in items]),
         ("Festgehalten", [e.get("held", "") for e in items]),
+        ("Kurven", [", ".join(t.split(" · ")[0] for t, _ in ys)
+                    for _, ys in cols]),
     ]
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
         for name, vals in meta_rows:
             row = []
-            for v in vals:
-                row += [name, v]
+            for v, wd in zip(vals, widths):
+                row += [name, v] + [""] * (wd - 2)
             w.writerow(row)
-        w.writerow(sum([["Energie (eV)", f"Netto · {e.get('label', '')}"]
-                        for e in items], []))
+        w.writerow(sum([["Energie (eV)"] + [t for t, _ in ys]
+                        for _, ys in cols], []))
         for i in range(n):
             row = []
-            for x, y in cols:
-                row += ([_fmt(x[i]), _fmt(y[i])] if i < len(x) else ["", ""])
+            for (x, ys), wd in zip(cols, widths):
+                if i < len(x):
+                    row += [_fmt(x[i])] + [_fmt(y[i]) for _, y in ys]
+                else:
+                    row += [""] * wd
             w.writerow(row)
     return len(items)
 

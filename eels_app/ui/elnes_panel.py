@@ -146,7 +146,9 @@ class ElnesPanel(QWidget):
         hb.addWidget(self.btn_del)
         btn_csv = QPushButton("CSV …")
         btn_csv.setToolTip("Angehakte Einträge als CSV (mit Einstellungen; "
-                           "normiert, wenn Normieren an ist).")
+                           "normiert, wenn Normieren an ist; mit Daten, "
+                           "abgezogener Kurve und Untergrund, wenn „Daten + "
+                           "abgezogene Kurven“ an ist).")
         btn_csv.clicked.connect(self._export_csv)
         hb.addWidget(btn_csv)
         bv.addLayout(hb)
@@ -389,11 +391,13 @@ class ElnesPanel(QWidget):
         try:
             norm = ({e.get("element"): self.window_of(e.get("element"))
                      for e in items} if self.chk_norm.isChecked() else None)
-            n = elmod.write_csv(items, path, norm)
+            with_sub = self.chk_sub.isChecked()
+            n = elmod.write_csv(items, path, norm, with_sub=with_sub)
         except ValueError as exc:
             QMessageBox.warning(self, "Hinweis", str(exc))
             return
-        self.log(f"{n} Netto-Kante(n) exportiert: {path}")
+        extra = " (mit Daten, abgezogener Kurve und Untergrund)" if with_sub else ""
+        self.log(f"{n} Netto-Kante(n) exportiert{extra}: {path}")
 
     # ------------------------------------------------------------------
     # Plot
