@@ -190,6 +190,7 @@ class MainWindow(QMainWindow):
             self.roi_tab.refresh_models()
         if self.tabs.widget(index) is self.combine_tab:
             self.combine_tab._refresh_model_combos()
+            self.combine_tab.refresh_list()   # Status (veraltet?) aktualisieren
         self._update_view_menu()
 
     # ------------------------------------------------------------------

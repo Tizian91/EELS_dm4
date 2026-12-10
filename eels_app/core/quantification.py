@@ -2680,8 +2680,14 @@ def combine_model_maps(
     anchor_element: Optional[str] = None,
     anchor_ref_model: Optional[str] = None,
     mask: Optional[Any] = None,
+    details: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Baut kombinierte Karten aus mehreren Modellen.
+
+    ``session`` darf auch eine ROI-Sicht sein (:class:`combos.RoiView`): dann
+    stammen die Intensitaeten aus den ROI-Pixelkarten. ``details`` (Dict, wird
+    gefuellt): ``basis``, ``anchor_factors``, ``anchor_skipped``,
+    ``fallback_models`` - fuer die Nachvollziehbarkeit festgehaltener Ergebnisse.
 
     ``element_sources``: ``{"Mo": "Mo+N", "S": "Mo+S", "N": "Mo+N"}`` -
     jedes Element bezieht seine Intensitaets-/at%-Daten aus dem angegebenen
@@ -2888,6 +2894,12 @@ def combine_model_maps(
     if fallback_models:
         msg += (f" - Hinweis: fuer {', '.join(sorted(fallback_models))} kein "
                 "Live-Modell, Rueckfall auf gespeicherte Karte")
+    if details is not None:
+        details.update({
+            "basis": basis,
+            "anchor_factors": dict(anchor_factors) if anchoring else {},
+            "anchor_skipped": sorted(anchor_skipped),
+            "fallback_models": sorted(fallback_models)})
     try:
         session.add_log(msg)
     except Exception:  # noqa: BLE001

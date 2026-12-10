@@ -308,6 +308,8 @@ def rename(session: EELSSession, old: str, new: str) -> Dict[str, Any]:
             e["roi"] = new
             if auto:
                 e["label"] = _elnes.auto_label(e)
+    from . import combos as _combos
+    _combos.rename_roi(session, old, new)
     return roi
 
 

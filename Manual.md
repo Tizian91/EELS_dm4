@@ -1194,6 +1194,17 @@ Wenn verschiedene Elemente am besten aus **verschiedenen Modellen** kommen (z. B
 **Mo/S** aus dem Modell `Mo+S`, **N** aus `Mo+N`), fügt dieser Reiter die Karten
 zu **einem** Kartensatz zusammen:
 
+0. **Datenquelle** wählen (Gruppe oben) — **entweder–oder**, nie gemischt:
+   - **Ganze Karten**: die Modelle, deren ganze Karte gefittet ist (bisheriges Verhalten).
+   - **ROI:** *Name* — nur die **Pixelkarten dieser ROI** (§8a, „Pixelkarte
+     fitten"). Alle Modell-Listen zeigen dann nur Modelle **mit Pixelkarte dieser
+     ROI**; Element-Zuordnung, Arithmetik, Ankern, Konsistenzkarte und k-Faktoren
+     funktionieren genauso. Die k-Faktoren kommen weiterhin aus den Kalibrierungen
+     der Session-Modelle. Alle beteiligten Pixelkarten müssen **denselben
+     Ausschnitt** haben — wurde die ROI zwischen zwei Fits verschoben, gibt es
+     eine Meldung (betroffene Pixelkarte neu fitten). Angezeigt wird nur der
+     Ausschnitt; Pixel-Ausschluss und t/λ-Fenster der ROI werden darauf
+     zugeschnitten.
 1. **Element → Quellmodell** zuordnen (welches Modell liefert welche Element-Karte).
 2. **Ergebnis-Typ** wählen: **Roh-Intensität** oder **Atomprozent (at%)** mit
    **„at% auf Auswahl normieren"**.
@@ -1202,11 +1213,46 @@ zu **einem** Kartensatz zusammen:
    Nötig, wenn S/Mo aus verschiedenen Modellen kommt (§11, Schritt 8).
 4. Optional **Arithmetik** zwischen zwei Modellen (A±B, Mittel).
 5. Optional **Ankern** auf ein gemeinsames Element (siehe unten).
-6. **„Kombinierte Karten berechnen"** → Anzeige mit den vollen Karten-Werkzeugen.
+6. **„Kombinierte Karten berechnen"** → **Vorschau** mit den vollen Karten-Werkzeugen.
+7. **„Festhalten"** übernimmt die Vorschau in die Liste **„Festgehaltene
+   Kombinationen"** unter der Karte.
 
-> Die kombinierten Karten sind eine **Anzeige-Zusammenstellung** — sie werden
-> **nicht** als eigenes Modell in die Session geschrieben (die Quellmodelle
-> bleiben maßgeblich).
+> Die kombinierten Karten werden **nicht** als eigenes Modell in die Session
+> geschrieben (die Quellmodelle bleiben maßgeblich) — festgehaltene
+> Kombinationen sind eigene, nachvollziehbare Ergebnis-Einträge.
+
+### Festgehaltene Kombinationen
+
+Ein Eintrag speichert:
+
+- **Name** (Doppelklick zum Ändern; vorbelegt z. B. „ROI Pore · Mo←MoN, S←MoS · at%"),
+- **Quelle** (ganze Karte oder ROI mit Ausschnitt in Pixeln),
+- **Rezept**: Element → Modell, Arithmetik, Ergebnis-Typ, Anker-Element mit
+  Referenzmodell **und den tatsächlich angewandten Anker-Faktoren**, k-Faktoren
+  mit Zahlenwerten und Herkunftsmodell,
+- **Herkunft** je beteiligtem Modell bzw. ROI-Pixelkarte: Fit-Signal (Roh/PCA),
+  Fit-Zeitpunkt, Fingerabdruck der Einstellungen und eine Prüfsumme der
+  gefitteten Intensitäten,
+- **Mittelwert ± Streuung** und Pixelzahl je Element (ohne ausgeschlossene Pixel),
+- die **Karten** selbst.
+
+Ein Klick auf einen Eintrag zeigt seine Karten (mit allen Anzeige- und
+Export-Werkzeugen; der Export vermerkt Quelle und Rezept). Die Spalte **Status**:
+
+| Status | Bedeutung |
+|---|---|
+| ✓ aktuell | die Quellen sind unverändert |
+| ⚠ veraltet | ein beteiligtes Modell / eine Pixelkarte wurde neu gefittet bzw. liegt woanders (Tooltip nennt welches) |
+| ✕ Quelle fehlt | Modell, Pixelkarte oder ROI gelöscht — die gespeicherten Karten bleiben lesbar |
+| – ungeprüft | Quelle ohne Live-Modell (z. B. Modell nach dem Laden nicht wiederhergestellt) |
+
+Knöpfe: **„Rezept übernehmen"** (Einstellungen links wie beim Festhalten setzen),
+**„Neu berechnen"** (mit dem Rezept aus den aktuellen Fits, Name bleibt),
+**„Entfernen"**, **„CSV …"** (eine Zeile je Eintrag × Element mit Quelle,
+Rezept, Herkunft und Status). Gleiches Rezept erneut festhalten ersetzt den
+Eintrag. **Umbenennen** einer ROI oder eines Modells wird in den Einträgen
+nachgezogen. Die Liste wird mit der Session gespeichert (`combos.json` +
+Unterordner `combos/`) und jedes Festhalten im Protokoll vermerkt (§9a).
 
 ### Warum das physikalisch sauber ist (skalengetreu)
 

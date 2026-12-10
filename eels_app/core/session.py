@@ -257,6 +257,8 @@ class EELSSession:
         self.rois: List[Dict[str, Any]] = []
         # Festgehaltene Netto-Kanten (ELNES) - s. core/elnes.py; elnes.json.
         self.elnes: List[Dict[str, Any]] = []
+        # Festgehaltene kombinierte Karten - s. core/combos.py; combos.json.
+        self.combos: List[Dict[str, Any]] = []
 
         # Multi-Modell-Unterstuetzung:
         # _models: {name -> ModelInstance}, geordnet (Einfuegereihenfolge erhalten).
@@ -326,6 +328,35 @@ class EELSSession:
         self._models = new_models
         if self._active_model == old_name:
             self._active_model = new_name
+        if new_name != old_name:
+            self._rename_model_refs(old_name, new_name)
+
+    def _rename_model_refs(self, old: str, new: str) -> None:
+        """Verweise auf den Modellnamen mitziehen: ROI-Ergebnisse und
+        -Pixelkarten, festgehaltene Netto-Kanten und Kombinationen."""
+        def _ren_key(d):
+            if not isinstance(d, dict) or old not in d:
+                return d
+            return {(new if k == old else k): v for k, v in d.items()}
+
+        for roi in getattr(self, "rois", None) or []:
+            for key in ("maps", "results"):
+                if isinstance(roi.get(key), dict):
+                    roi[key] = _ren_key(roi[key])
+            if roi.get("map_model") == old:
+                roi["map_model"] = new
+        try:
+            from . import elnes as _elnes
+            for e in _elnes.entries(self):
+                if e.get("model") == old:
+                    auto = e.get("label") == _elnes.auto_label(e)
+                    e["model"] = new
+                    if auto:
+                        e["label"] = _elnes.auto_label(e)
+            from . import combos as _combos
+            _combos.rename_model(self, old, new)
+        except Exception:  # noqa: BLE001
+            pass
 
     def remove_model(self, name: str) -> None:
         """Loescht ein Modell. Das letzte Modell kann nicht geloescht werden."""
@@ -628,6 +659,11 @@ class EELSSession:
             _elnes.save(self, path)
         except Exception as exc:  # noqa: BLE001
             self.add_log(f"Netto-Kanten nicht gespeichert: {exc}")
+        try:
+            from . import combos as _combos
+            _combos.save(self, path)
+        except Exception as exc:  # noqa: BLE001
+            self.add_log(f"Kombinierte Karten nicht gespeichert: {exc}")
 
         meta = {k: getattr(self, k) for k in self._META_FIELDS}
         meta["active_model"] = self._active_model
@@ -802,6 +838,11 @@ class EELSSession:
             _elnes.load(sess, path)
         except Exception:  # noqa: BLE001
             sess.elnes = []
+        try:
+            from . import combos as _combos
+            _combos.load(sess, path)
+        except Exception:  # noqa: BLE001
+            sess.combos = []
         # Aeltere Sessions: einzelne ROI-Karte als benannte ROI uebernehmen.
         try:
             from . import rois as _rois
