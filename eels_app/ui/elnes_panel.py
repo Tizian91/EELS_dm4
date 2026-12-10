@@ -32,6 +32,7 @@ from PyQt5.QtWidgets import (
 )
 
 from ..core import elnes as elmod
+from ..core import elnes_recipe as erm
 from ..core import rois as roimod
 from . import settings
 from .mpl_canvas import SpectrumCanvas
@@ -40,7 +41,8 @@ _CYCLE = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#8c564b",
           "#e377c2", "#17becf", "#bcbd22", "#7f7f7f"]
 
 COLUMNS = ["", "Name", "Element", "ROI", "Modell", "Methode", "Signal",
-           "Pixel", "S/N", "Festgehalten", "Status"]
+           "Pixel", "S/N", "Festgehalten", "Rezept", "Status"]
+_COL_RECIPE = len(COLUMNS) - 2
 
 
 def _swatch(color: str) -> QIcon:
@@ -60,6 +62,8 @@ class ElnesPanel(QWidget):
         self._preview: List[dict] = []
         self._filling = False
         self.on_hold: Optional[Callable[[], None]] = None
+        # Wird nach jeder Aenderung eines Normierfensters gerufen (Rezept-Status).
+        self.on_norm_changed: Optional[Callable[[], None]] = None
 
         v = QVBoxLayout(self)
         v.setContentsMargins(2, 2, 2, 2)
@@ -192,6 +196,24 @@ class ElnesPanel(QWidget):
         els = {e.get("element") for e in self._plotted()}
         return {el: self.window_of(el) for el in els}
 
+    def set_norm_window(self, element: str, window) -> None:
+        """Normierfenster eines Elements von aussen setzen (z. B. aus einem
+        ELNES-Rezept); wird wie eine Eingabe gemerkt."""
+        if not element or not window:
+            return
+        w = sorted(float(v) for v in window)
+        self._norm_windows[element] = w
+        try:
+            settings.set_json("elnes_norm_windows", self._norm_windows)
+        except Exception:  # noqa: BLE001 - nur Komfort
+            pass
+        if self.norm_el.currentText() == element:
+            for sb, v in ((self.norm_lo, w[0]), (self.norm_hi, w[1])):
+                sb.blockSignals(True)
+                sb.setValue(v)
+                sb.blockSignals(False)
+        self.refresh()
+
     def _norm_el_changed(self) -> None:
         if self._filling:
             return
@@ -212,8 +234,11 @@ class ElnesPanel(QWidget):
                     settings.set_json("elnes_norm_windows", self._norm_windows)
                 except Exception:  # noqa: BLE001 - nur Komfort
                     pass
+        self._refresh_recipe_column()
         if self.chk_norm.isChecked() or self.chk_norm_show.isChecked():
             self.replot()
+        if self.on_norm_changed:
+            self.on_norm_changed()
 
     def _plotted(self) -> List[dict]:
         sess = self.session
@@ -313,6 +338,7 @@ class ElnesPanel(QWidget):
                     if j == 3 and e.get("selection"):
                         it.setToolTip(e["selection"])
                     self.table.setItem(i, j, it)
+                self._set_recipe_item(i, e)
                 status, tip = self._status(sess, e, roi_names)
                 st = QTableWidgetItem(status)
                 st.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
@@ -324,6 +350,37 @@ class ElnesPanel(QWidget):
         finally:
             self._filling = False
         self.replot()
+
+    def _set_recipe_item(self, row: int, e: dict) -> None:
+        ok, diffs = erm.entry_status(e, self.window_of(e.get("element")))
+        r = e.get("recipe") or {}
+        if ok is None:
+            it = QTableWidgetItem("–")
+            it.setToolTip("Ohne ELNES-Rezept berechnet.")
+        else:
+            it = QTableWidgetItem(("✓ " if ok else "⚠ ") + str(r.get("name", "")))
+            tip = f"Rezept „{r.get('name', '')}“ (Fingerabdruck {r.get('fingerprint', '')})"
+            if diffs:
+                tip += "\nAbweichend: " + "; ".join(diffs)
+                it.setForeground(QBrush(QColor("#9a6700")))
+            it.setToolTip(tip)
+        it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        self.table.setItem(row, _COL_RECIPE, it)
+
+    def _refresh_recipe_column(self) -> None:
+        sess = self.session
+        if sess is None:
+            return
+        was = self._filling
+        self._filling = True
+        try:
+            for r in range(self.table.rowCount()):
+                it = self.table.item(r, 0)
+                e = elmod.get(sess, it.data(Qt.UserRole)) if it else None
+                if e is not None:
+                    self._set_recipe_item(r, e)
+        finally:
+            self._filling = was
 
     @staticmethod
     def _status(sess, e, roi_names):

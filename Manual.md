@@ -1110,6 +1110,40 @@ Karte". Dann **„Alle ROIs"** ausführen, und die drei Kurven liegen
 > **N₂-Vibrationsstruktur** (~0,24 eV) braucht **Monochromator-Auflösung**. Ohne
 > sie ist die Unterscheidung plausibel, aber nicht wasserdicht.
 
+**ELNES-Rezept — gleiche Einstellungen für alle Proben.** Ganz oben im
+Abschnitt „4. Netto-Kante" stehen **„Rezept laden …"**, **„Rezept speichern …"**
+und **„Lösen"**. Ein Rezept ist eine kleine JSON-Datei, die **je Element**
+festlegt:
+- die **Methode** (Modell oder Vorkanten-Power-Law),
+- das **Untergrund-Fenster** relativ zum Onset (nur bei Vorkante),
+- das **Normierfenster** relativ zum Onset,
+- optional die **Modell-Einstellungen** (Fingerabdruck wie bei den
+  Modell-Vorlagen, §6). Bei Methode Modell bestimmen die Fit-Bereiche des
+  Modells den Untergrund; gebunden warnt das Rezept, wenn ein Modell mit anderen
+  Einstellungen benutzt wird.
+
+Ablauf:
+1. Einmal die Einstellungen ausprobieren, dann **„Rezept speichern …"**. Der
+   Dialog zeigt alle Elemente des Modells, vorbelegt mit den aktuellen Werten
+   (Haken = Element gehört zum Rezept). Name vergeben, speichern.
+2. In jeder weiteren Probe zuerst **„Rezept laden …"**. Die Wahl des Elements
+   setzt dann Methode und Vorkanten-Fenster automatisch, die Normierfenster im
+   Reiter „ELNES" werden übernommen. Das aktive Rezept wird mit der Session
+   gespeichert.
+3. Die Zeile unter den Knöpfen zeigt **✓ … entspricht dem Rezept** (grün) oder
+   **⚠ Abweichend von Rezept …** (orange) mit der Angabe, *was* abweicht.
+   Abweichen ist erlaubt (zum Ausprobieren), wird aber vermerkt.
+4. Jede festgehaltene Netto-Kante trägt Rezeptname und Fingerabdruck. Die
+   ELNES-Tabelle hat eine Spalte **„Rezept"** (✓ / ⚠, Tooltip mit den
+   Abweichungen, inkl. aktuellem Normierfenster). In der **CSV** stehen die
+   Kopfzeilen **„Rezept"**, **„Rezept-Fingerabdruck"** und **„Rezept-Status"**,
+   im Protokoll das Laden des Rezepts und jede Abweichung.
+
+Kurven verschiedener Proben sind direkt vergleichbar, wenn der
+Rezept-Fingerabdruck gleich ist und der Status ✓ zeigt. Wurde die Datei von Hand
+verändert, passt der gespeicherte Fingerabdruck nicht mehr zum Inhalt; das
+Programm meldet das beim Laden.
+
 > **Zwei Proben vergleichen** (verschiedene Sessions): Je Session wählst du die
 > ROI, schaltest „Daten + abgezogene Kurven" ein, exportierst als CSV und legst
 > die Kurven extern übereinander. Für **arbitrary units** nicht die Roh-Counts

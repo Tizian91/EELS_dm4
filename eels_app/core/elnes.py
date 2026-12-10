@@ -125,7 +125,10 @@ def hold(session: EELSSession, curve: Dict[str, Any]) -> Dict[str, Any]:
                        "PCA-denoised" if e.get("source") == "pca" else "raw"),
                    pixels=e.get("n_pixels"), selection=e.get("selection"),
                    snr=None if e.get("snr") is None else round(float(e["snr"]), 1),
-                   fingerprint=e.get("fingerprint"))
+                   fingerprint=e.get("fingerprint"),
+                   recipe=(e.get("recipe") or {}).get("name"),
+                   recipe_fingerprint=(e.get("recipe") or {}).get("fingerprint"),
+                   recipe_deviations="; ".join(e.get("recipe_diff") or []) or None)
     return e
 
 
@@ -223,6 +226,11 @@ def write_csv(items: List[Dict[str, Any]], path: str,
         ("Festgehalten", [e.get("held", "") for e in items]),
         ("Kurven", [", ".join(t.split(" · ")[0] for t, _ in ys)
                     for _, ys in cols]),
+        ("Rezept", [(e.get("recipe") or {}).get("name", "") for e in items]),
+        ("Rezept-Fingerabdruck", [(e.get("recipe") or {}).get("fingerprint", "")
+                                  for e in items]),
+        ("Rezept-Status", [_recipe_text(e, window_for(e, norm_window))
+                           for e in items]),
     ]
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
@@ -242,6 +250,14 @@ def write_csv(items: List[Dict[str, Any]], path: str,
                     row += [""] * wd
             w.writerow(row)
     return len(items)
+
+
+def _recipe_text(e: Dict[str, Any], window) -> str:
+    from .elnes_recipe import entry_status
+    ok, diffs = entry_status(e, window)
+    if ok is None:
+        return ""
+    return "entspricht Rezept" if ok else "abweichend: " + "; ".join(diffs)
 
 
 def _norm_text(w) -> str:

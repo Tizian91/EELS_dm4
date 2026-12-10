@@ -257,6 +257,8 @@ class EELSSession:
         self.rois: List[Dict[str, Any]] = []
         # Festgehaltene Netto-Kanten (ELNES) - s. core/elnes.py; elnes.json.
         self.elnes: List[Dict[str, Any]] = []
+        # Aktives ELNES-Rezept (core/elnes_recipe.py; elnes_recipe.json).
+        self.elnes_recipe: Optional[Dict[str, Any]] = None
         # Festgehaltene kombinierte Karten - s. core/combos.py; combos.json.
         self.combos: List[Dict[str, Any]] = []
 
@@ -660,6 +662,11 @@ class EELSSession:
         except Exception as exc:  # noqa: BLE001
             self.add_log(f"Netto-Kanten nicht gespeichert: {exc}")
         try:
+            from . import elnes_recipe as _er
+            _er.save_session(self, path)
+        except Exception as exc:  # noqa: BLE001
+            self.add_log(f"ELNES-Rezept nicht gespeichert: {exc}")
+        try:
             from . import combos as _combos
             _combos.save(self, path)
         except Exception as exc:  # noqa: BLE001
@@ -838,6 +845,11 @@ class EELSSession:
             _elnes.load(sess, path)
         except Exception:  # noqa: BLE001
             sess.elnes = []
+        try:
+            from . import elnes_recipe as _er
+            _er.load_session(sess, path)
+        except Exception:  # noqa: BLE001
+            sess.elnes_recipe = None
         try:
             from . import combos as _combos
             _combos.load(sess, path)

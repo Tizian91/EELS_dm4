@@ -49,6 +49,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from ..core import elnes_recipe as erm
 from ..core import inspect as insp
 from ..core import quantification as qmod
 from ..core import rois as roimod
@@ -187,11 +188,38 @@ class RoiTab(QWidget):
         # 4. Netto-Kante (ELNES)
         g_el = QGroupBox("4. Netto-Kante (ELNES)")
         ve = QVBoxLayout(g_el)
+        rr = QHBoxLayout()
+        btn_rl = QPushButton("Rezept laden …")
+        btn_rl.setToolTip(
+            "ELNES-Rezept laden: legt je Element Methode, Untergrund-Fenster "
+            "und Normierfenster fest, damit Netto-Kanten verschiedener Proben "
+            "mit denselben Einstellungen entstehen. Abweichungen werden "
+            "gewarnt, nicht gesperrt. Das Rezept wird mit der Session "
+            "gespeichert.")
+        btn_rl.clicked.connect(self._load_recipe)
+        rr.addWidget(btn_rl)
+        btn_rs = QPushButton("Rezept speichern …")
+        btn_rs.setToolTip("Aktuelle Einstellungen je Element (vorbelegt aus "
+                          "Rezept bzw. Eingaben) als ELNES-Rezept speichern.")
+        btn_rs.clicked.connect(self._save_recipe)
+        rr.addWidget(btn_rs)
+        self.btn_recipe_off = QPushButton("Lösen")
+        self.btn_recipe_off.setToolTip("Aktives Rezept von der Session lösen.")
+        self.btn_recipe_off.clicked.connect(self._release_recipe)
+        self.btn_recipe_off.setEnabled(False)
+        rr.addWidget(self.btn_recipe_off)
+        rr.addStretch(1)
+        ve.addLayout(rr)
+        self.lbl_recipe = QLabel("Rezept: keins")
+        self.lbl_recipe.setWordWrap(True)
+        ve.addWidget(self.lbl_recipe)
         r1 = QHBoxLayout()
         r1.addWidget(QLabel("Element:"))
         self.elnes_el = QComboBox()
         self.elnes_el.setToolTip("Element, dessen Kante isoliert wird "
                                  "(Daten − Untergrund − Nachbarkanten).")
+        self.elnes_el.currentIndexChanged.connect(
+            lambda *_: self._apply_recipe_element())
         r1.addWidget(self.elnes_el, 1)
         ve.addLayout(r1)
         self.elnes_method = QComboBox()
@@ -217,6 +245,7 @@ class RoiTab(QWidget):
             sb.setSingleStep(1.0)
             sb.setValue(val)
             sb.setSuffix(" eV")
+            sb.valueChanged.connect(lambda *_: self._update_recipe_status())
             sb.setToolTip("Fenster für den Power-Law-Fit relativ zum Onset der "
                           "Kante (negativ = davor). Standard −30 … −3 eV. "
                           "Darf keine andere Kante enthalten.")
@@ -224,7 +253,8 @@ class RoiTab(QWidget):
         rw.addStretch(1)
         ve.addLayout(rw)
         self.elnes_method.currentIndexChanged.connect(
-            lambda *_: self._sync_preedge_enabled())
+            lambda *_: (self._sync_preedge_enabled(),
+                        self._update_recipe_status()))
         self._sync_preedge_enabled()
         r2 = QHBoxLayout()
         self.btn_elnes = QPushButton("Gewählte ROI")
@@ -433,6 +463,7 @@ class RoiTab(QWidget):
         self.elnes_panel = ElnesPanel(lambda: self.session, self.log,
                                       elements_provider=self._model_elements)
         self.elnes_panel.on_hold = self._after_elnes_hold
+        self.elnes_panel.on_norm_changed = self._update_recipe_status
         self.right_tabs.addTab(self.elnes_panel, "ELNES")
         split.addWidget(left)
         split.addWidget(self.right_tabs)
@@ -937,6 +968,178 @@ class RoiTab(QWidget):
         if cur in els:
             self.elnes_el.setCurrentText(cur)
         self.elnes_el.blockSignals(False)
+        if self.elnes_el.currentText() != cur:
+            self._apply_recipe_element()
+        else:
+            self._update_recipe_status()
+
+    # ------------------------------------------------------------------
+    # ELNES-Rezept
+    # ------------------------------------------------------------------
+    def _model_fp(self, model_name=None):
+        name = model_name or self.cfg_model_combo.currentText()
+        if not name:
+            return None
+        return roimod._settings_fingerprint(self.session, name)[0]
+
+    def _sync_recipe_norms(self) -> None:
+        r = erm.active(self.session)
+        for el, spec in ((r or {}).get("elements") or {}).items():
+            norm = erm.canonical_element(spec).get("norm")
+            if norm and self.elnes_panel.window_of(el) != norm:
+                self.elnes_panel.set_norm_window(el, norm)
+
+    def _apply_recipe_element(self) -> None:
+        """Einstellungen des gewaehlten Elements aus dem aktiven Rezept setzen."""
+        if not hasattr(self, "elnes_panel"):
+            return
+        r = erm.active(self.session)
+        el = self.elnes_el.currentText()
+        spec = erm.spec_for(r, el)
+        if spec is not None:
+            for w in (self.elnes_method, self.pre_lo, self.pre_hi):
+                w.blockSignals(True)
+            try:
+                self.elnes_method.setCurrentIndex(
+                    1 if spec["method"] == "preedge" else 0)
+                if spec["method"] == "preedge":
+                    self.pre_lo.setValue(spec["preedge"][0])
+                    self.pre_hi.setValue(spec["preedge"][1])
+            finally:
+                for w in (self.elnes_method, self.pre_lo, self.pre_hi):
+                    w.blockSignals(False)
+            self._sync_preedge_enabled()
+            if spec.get("norm") and (self.elnes_panel.window_of(el)
+                                     != spec["norm"]):
+                self.elnes_panel.set_norm_window(el, spec["norm"])
+        self._update_recipe_status()
+
+    def recipe_deviations(self):
+        """Abweichungen der aktuellen Eingaben vom aktiven Rezept (Element
+        unter 4.) oder None ohne Rezept/Element."""
+        r = erm.active(self.session)
+        el = self.elnes_el.currentText()
+        if not r or not el:
+            return None
+        method = self.elnes_method.currentData() or "model"
+        pre = self._preedge_offsets() if method == "preedge" else None
+        return erm.differences(r, el, method, pre, self._model_fp(),
+                               norm=self.elnes_panel.window_of(el))
+
+    def _update_recipe_status(self) -> None:
+        if not hasattr(self, "elnes_panel"):
+            return
+        r = erm.active(self.session)
+        self.btn_recipe_off.setEnabled(bool(r))
+        if not r:
+            self.lbl_recipe.setText("Rezept: keins")
+            self.lbl_recipe.setStyleSheet("")
+            self.lbl_recipe.setToolTip("")
+            return
+        head = f"Rezept „{r.get('name', '')}“ (Fingerabdruck {r.get('fingerprint', '')})"
+        if r.get("edited"):
+            head += " – Datei von Hand geändert"
+        self.lbl_recipe.setToolTip(erm.summary(r))
+        diffs = self.recipe_deviations()
+        if diffs is None:
+            self.lbl_recipe.setText(head)
+            self.lbl_recipe.setStyleSheet("")
+        elif diffs:
+            self.lbl_recipe.setText(f"⚠ Abweichend von {head}: " + "; ".join(diffs))
+            self.lbl_recipe.setStyleSheet("color:#b35c00")
+        else:
+            self.lbl_recipe.setText(f"✓ {head} – {self.elnes_el.currentText()} "
+                                    "entspricht dem Rezept")
+            self.lbl_recipe.setStyleSheet("color:#2e7d32")
+
+    def _load_recipe(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "ELNES-Rezept laden", settings.last_dir("elnes_recipe"),
+            "ELNES-Rezept (*.json)")
+        if not path:
+            return
+        settings.remember_path(path, "elnes_recipe")
+        try:
+            r = erm.load_file(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Rezept laden", str(exc))
+            return
+        self.activate_recipe(r, path)
+
+    def activate_recipe(self, r, source: str = "") -> None:
+        erm.set_active(self.session, r, source)
+        self._sync_recipe_norms()
+        self._apply_recipe_element()
+        msg = f"ELNES-Rezept „{r.get('name')}“ aktiv ({erm.summary(r)})."
+        if r.get("edited"):
+            msg += " ⚠ Fingerabdruck der Datei stimmt nicht - von Hand geändert."
+        self.log(msg)
+        self.elnes_panel.refresh()
+
+    def _release_recipe(self) -> None:
+        if not erm.active(self.session):
+            return
+        erm.set_active(self.session, None)
+        self.log("ELNES-Rezept gelöst.")
+        self._update_recipe_status()
+
+    def _save_recipe(self) -> None:
+        from .elnes_recipe_dialog import ElnesRecipeDialog
+
+        r = erm.active(self.session)
+        els = [self.elnes_el.itemText(i) for i in range(self.elnes_el.count())]
+        for el in (r or {}).get("elements", {}):
+            if el not in els:
+                els.append(el)
+        if not els:
+            QMessageBox.information(self, "Hinweis",
+                                    "Kein Modell mit Elementen gewählt.")
+            return
+        cur = self.elnes_el.currentText()
+        rows = []
+        for el in els:
+            spec = erm.spec_for(r, el) or {}
+            row = {"element": el, "method": spec.get("method", "model"),
+                   "preedge": spec.get("preedge"),
+                   "norm": self.elnes_panel.window_of(el),
+                   "include": bool(spec) or not r}
+            if el == cur:
+                row["method"] = self.elnes_method.currentData() or "model"
+                row["preedge"] = [self.pre_lo.value(), self.pre_hi.value()]
+                row["include"] = True
+            rows.append(row)
+        name = self.cfg_model_combo.currentText()
+        fp = self._model_fp()
+        if fp:
+            tpl = roimod._settings_fingerprint(self.session, name)[1]
+            model = {"name": tpl or name, "fingerprint": fp}
+        else:
+            model = None
+        bind = True
+        if r:
+            bind = any((s or {}).get("model") for s in r["elements"].values())
+        dlg = ElnesRecipeDialog(rows, name=(r or {}).get("name", ""),
+                                note=(r or {}).get("note", ""), model=model,
+                                bind_model=bind, parent=self)
+        if dlg.exec_() != dlg.Accepted or dlg.recipe is None:
+            return
+        safe = "".join(c if c.isalnum() or c in "-_ " else "_"
+                       for c in dlg.recipe["name"]).strip() or "elnes"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "ELNES-Rezept speichern",
+            os.path.join(settings.last_dir("elnes_recipe"),
+                         f"{safe}.elnes_rezept.json"),
+            "ELNES-Rezept (*.json)")
+        if not path:
+            return
+        settings.remember_path(path, "elnes_recipe")
+        try:
+            erm.save_file(path, dlg.recipe)
+        except OSError as exc:
+            QMessageBox.warning(self, "Rezept speichern", str(exc))
+            return
+        self.log(f"ELNES-Rezept gespeichert: {path}")
+        self.activate_recipe(dlg.recipe, path)
 
     def _compute_elnes(self, all_rois: bool) -> None:
         if self.is_busy() or not self.session.has_hl or not self.get_quant_config:
@@ -963,6 +1166,8 @@ class RoiTab(QWidget):
         if method == "preedge" and offsets is None:
             self.log("Vorkanten-Fenster: Anfang muss vor dem Ende liegen.")
             return
+        recipe = erm.active(self.session)
+        model_fp = self._model_fp(model_name)
         small = [t for t in targets if roimod.n_pixels(
             roimod.get(self.session, t), self.session) < roimod.MIN_PIXELS_ELNES]
 
@@ -979,6 +1184,12 @@ class RoiTab(QWidget):
 
         def on_done(res):
             out, errors = res
+            for r in out:
+                r.update(erm.stamp(recipe, isolate, method, offsets, model_fp))
+            if out and recipe and out[0].get("recipe_diff"):
+                self.log(f"⚠ Netto-Kante {isolate} weicht vom Rezept "
+                         f"„{recipe.get('name')}“ ab: "
+                         + "; ".join(out[0]["recipe_diff"]))
             for t, msg in errors:
                 self.log(f"Netto-Kante {isolate} für ROI „{t}“ fehlgeschlagen: {msg}")
             from ..core import elnes as elmod
@@ -1320,6 +1531,7 @@ class RoiTab(QWidget):
         if self._map_sel != before:
             self._replot()
         self.elnes_panel.refresh()      # Status „≠ Einstellungen“
+        self._update_recipe_status()    # Modell-Bindung des ELNES-Rezepts
 
     def _ensure_whole(self) -> None:
         """ROI „Gesamte Karte“ automatisch anlegen, sobald es Ganzkarten-Fits
@@ -1381,6 +1593,7 @@ class RoiTab(QWidget):
         self.session.elnes = []
         self.elnes_panel.clear_preview()
         self.elnes_panel.refresh()
+        self._update_recipe_status()
         self._map_sel = None
         self.session.roi_maps = {}
         self.session.roi_session = None
@@ -1415,4 +1628,9 @@ class RoiTab(QWidget):
         self.lbl_elnes.setText("")
         self.btn_elnes_hold.setEnabled(False)
         self.elnes_panel.clear_preview()
+        if erm.active(self.session):
+            self._sync_recipe_norms()
+            self._apply_recipe_element()
+        else:
+            self._update_recipe_status()
         self.elnes_panel.refresh()
