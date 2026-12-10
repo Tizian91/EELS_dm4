@@ -66,6 +66,9 @@ class QuantTab(QWidget):
         self._switching_model = False  # verhindert rekursive Modell-Signale
         self._last_map_kind = "at%"
         self._fit_queue = []  # Fit-Warteschlange: Liste von Konfig-Dicts
+        # Vom Hauptfenster gesetzt: nach Ende der Warteschlange (ROI-Reiter
+        # und Kombinieren auffrischen).
+        self.on_queue_done = None
 
         root = QHBoxLayout(self)
         root.addWidget(make_split_layout(self._build_controls(),
@@ -376,6 +379,15 @@ class QuantTab(QWidget):
         self.btn_q_add.clicked.connect(self._add_to_queue)
         fitrow.addWidget(self.btn_q_add)
         f4.addLayout(fitrow)
+        self.btn_q_roi = QPushButton("+ ROI-Pixelkarten zur Warteschlange …")
+        self.btn_q_roi.setToolTip(
+            "Statt der ganzen Karte nur gewählte ROIs pixelweise fitten - mit den\n"
+            "aktuellen Einstellungen des aktiven Modells (eingefroren). Ergebnis\n"
+            "erscheint im ROI-Reiter als Pixelkarte ROI × Modell. Ideal für\n"
+            "teure Fits (z. B. Feinstruktur) nur an einer Pore - über Nacht.\n"
+            "Auch direkt im ROI-Reiter: „+ Warteschlange“ neben „ROI-Karte fitten“.")
+        self.btn_q_roi.clicked.connect(self._add_roi_maps_to_queue)
+        f4.addWidget(self.btn_q_roi)
         self.chk_queue_pca = QCheckBox("Warteschlange: auch PCA-Zwilling einreihen")
         self.chk_queue_pca.setToolTip(
             "Beim '+ Zur Warteschlange' zusätzlich einen PCA-Zwilling "
@@ -2413,7 +2425,7 @@ class QuantTab(QWidget):
         if self.fit_source.currentIndex() == 1 and not self.session.has_hl_pca():
             self._warn("Fit-Signal 'PCA' gewaehlt, aber kein PCA-Signal vorhanden.")
             return
-        existing = {it["name"] for it in self._fit_queue}
+        existing = {it["name"] for it in self._fit_queue if it.get("kind") != "roi"}
         base = self.model_combo.currentText() or f"Modell {len(self._fit_queue) + 1}"
         default, i = base, 2
         while default in existing:
@@ -2435,6 +2447,80 @@ class QuantTab(QWidget):
                  f"({','.join(cfg['all_elements'])}, "
                  f"{'PCA' if cfg['source'] == 'pca' else 'Roh'}, {rng} eV{twin}).")
 
+    def enqueue_roi_map(self, roi_name: str, model_name: str) -> bool:
+        """Pixelkarte ROI × Modell als Warteschlangen-Eintrag (Ziel „ROI“).
+
+        Die Fit-Einstellungen des Modells werden JETZT eingefroren (wie bei
+        „+ Zur Warteschlange“); gefittet wird mit „▶ Warteschlange fitten“.
+        Mit „auch PCA-Zwilling“ folgt eine Pixelkarte „<Modell> (PCA)“."""
+        if not self.session.has_hl:
+            self._warn("Bitte zuerst ein High-Loss-Signal laden.")
+            return False
+        cfg = self.quant_config(model_name)
+        if not cfg or not cfg.get("elements"):
+            self._warn(f"Modell '{model_name}' hat keine Elemente.")
+            return False
+        if any(it.get("kind") == "roi" and it["roi"] == roi_name
+               and it["name"] == model_name for it in self._fit_queue):
+            self.log(f"Warteschlange: Pixelkarte „{roi_name}“ × '{model_name}' "
+                     "ist bereits eingereiht.")
+            return False
+        try:
+            qp = dict(self.session.get_model_instance(model_name).quant_params or {})
+        except KeyError:
+            qp = {}
+        source = cfg.get("source", "raw")
+        item = {
+            "kind": "roi", "name": model_name, "roi": roi_name, "cfg": dict(cfg),
+            "source": source, "all_elements": list(cfg["elements"]),
+            "fit_ranges": list(cfg.get("fit_ranges") or []),
+            "quant_params": qp, "free_edge_onsets": cfg.get("free_edge_onsets"),
+            "also_pca": (self.chk_queue_pca.isChecked() and source == "raw"
+                         and self.session.has_hl_pca()),
+        }
+        self._fit_queue.append(item)
+        self._refresh_queue_list()
+        twin = " + PCA-Zwilling" if item["also_pca"] else ""
+        self.log(f"Warteschlange: Pixelkarte ROI „{roi_name}“ × '{model_name}' "
+                 f"hinzugefuegt ({','.join(item['all_elements'])}, "
+                 f"{'PCA' if source == 'pca' else 'Roh'}{twin}).")
+        return True
+
+    def _add_roi_maps_to_queue(self) -> None:
+        """Dialog: Pixelkarten des aktiven Modells fuer gewaehlte ROIs einreihen."""
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtWidgets import QDialogButtonBox, QListWidgetItem
+        from ..core import rois as roimod
+        names = [r["name"] for r in roimod.rois(self.session)]
+        if not names:
+            self._warn("Noch keine ROI vorhanden - ROIs im Reiter „ROI“ anlegen.")
+            return
+        model_name = self.session.active_model_name()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("ROI-Pixelkarten einreihen")
+        v = QVBoxLayout(dlg)
+        lab = QLabel(f"Pixelkarten mit den aktuellen Einstellungen von "
+                     f"'{model_name}' für diese ROIs einreihen:")
+        lab.setWordWrap(True)
+        v.addWidget(lab)
+        lst = QListWidget()
+        for n in names:
+            it = QListWidgetItem(n)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Unchecked)
+            lst.addItem(it)
+        v.addWidget(lst)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        if dlg.exec_() != QDialog.Accepted:
+            return
+        chosen = [lst.item(i).text() for i in range(lst.count())
+                  if lst.item(i).checkState() == Qt.Checked]
+        for roi_name in chosen:
+            self.enqueue_roi_map(roi_name, model_name)
+
     def _remove_from_queue(self) -> None:
         row = self.queue_list.currentRow()
         if 0 <= row < len(self._fit_queue):
@@ -2450,6 +2536,12 @@ class QuantTab(QWidget):
         self.queue_list.clear()
         for it in self._fit_queue:
             src = "PCA" if it["source"] == "pca" else "Roh"
+            if it.get("kind") == "roi":
+                twin = "  (+ PCA-Zwilling)" if it.get("also_pca") else ""
+                self.queue_list.addItem(
+                    f"{it['name']}  ·  {','.join(it['all_elements'])}  ·  {src}  ·  "
+                    f"Pixelkarte ROI „{it['roi']}“{twin}")
+                continue
             rng = qt.format_ranges(it["fit_ranges"]) if it["fit_ranges"] else "ganz"
             mode = "ganze Karte" if it.get("whole", True) else "Pixel-Vorschau"
             twin = "  (+ PCA-Zwilling)" if it.get("also_pca") else ""
@@ -2488,6 +2580,8 @@ class QuantTab(QWidget):
                 qp = dict(item.get("quant_params") or {})
                 qp["source_signal"] = "pca"
                 twin["quant_params"] = qp
+                if item.get("kind") == "roi":
+                    twin["cfg"] = dict(item["cfg"], source="pca")
                 out.append(twin)
         return out
 
@@ -2551,12 +2645,20 @@ class QuantTab(QWidget):
                 msg += " Fehlgeschlagen: " + "; ".join(
                     f"{n} ({e})" for n, _, e in fail)
             self.log(msg)
+            if self.on_queue_done:
+                try:
+                    self.on_queue_done()
+                except Exception:  # noqa: BLE001 - Anzeige darf nicht scheitern
+                    pass
             return
 
         item = queue[idx]
         name = item["name"]
-        self.log(f"Warteschlange {idx + 1}/{len(queue)}: fitte '{name}' ...")
         from ..core.worker import FitCancelled
+        if item.get("kind") == "roi":
+            self._run_queue_roi_step(queue, idx)
+            return
+        self.log(f"Warteschlange {idx + 1}/{len(queue)}: fitte '{name}' ...")
 
         # Wurde das Modell NEU angelegt oder ein vorhandenes ueberschrieben?
         # (bestimmt, ob es bei Fehler/Abbruch entfernt werden darf).
@@ -2622,6 +2724,51 @@ class QuantTab(QWidget):
         self.run_async(fn, on_done,
                        f"Warteschlange {idx + 1}/{len(queue)}: '{name}' ...",
                        with_progress=True)
+
+    def _run_queue_roi_step(self, queue: list, idx: int) -> None:
+        """Warteschlangen-Eintrag mit Ziel „Pixelkarte ROI“: nur die ROI
+        pixelweise fitten (Modell der ganzen Karte bleibt unberuehrt)."""
+        from ..core import rois as roimod
+        from ..core.worker import FitCancelled
+        item = queue[idx]
+        name, roi_name = item["name"], item["roi"]
+        label = f"{name} · ROI {roi_name}"
+        self.log(f"Warteschlange {idx + 1}/{len(queue)}: Pixelkarte ROI "
+                 f"„{roi_name}“ × '{name}' ...")
+
+        def fn(progress_cb=None):
+            try:
+                # Modell-Definition fuer den Zwilling anlegen, falls es ihn
+                # noch nicht gibt (nur Einstellungen, kein Ganzkarten-Fit).
+                if name not in self.session.model_names() and item.get("quant_params"):
+                    from ..core.session import ModelInstance
+                    mi = ModelInstance(name)
+                    mi.quant_params = dict(item["quant_params"])
+                    mi.elements = [e for e in item["all_elements"]
+                                   if e not in (item["cfg"].get("exclude") or [])]
+                    mi.fit_only_elements = list(item["cfg"].get("exclude") or [])
+                    mi.source_signal = item["source"]
+                    self.session._models[name] = mi
+                roimod.fit_pixel_map(self.session, roi_name, name, item["cfg"],
+                                     progress_cb=progress_cb)
+                return (label, True, "Pixelkarte")
+            except FitCancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001 - Eintrag isolieren
+                return (label, False, str(exc))
+
+        def on_done(result):
+            self._queue_results.append(result)
+            if not result[1]:
+                self.log(f"  '{result[0]}' FEHLGESCHLAGEN: {result[2]} "
+                         "(Warteschlange laeuft weiter).")
+            else:
+                self.log(f"  '{result[0]}': Pixelkarte gespeichert.")
+            self._run_queue_step(queue, idx + 1)
+
+        self.run_async(fn, on_done,
+                       f"Warteschlange {idx + 1}/{len(queue)}: ROI „{roi_name}“ "
+                       f"× '{name}' ...", with_progress=True)
 
     # ------------------------------------------------------------------
     # Modell-Management (Selector, Neu, Umbenennen, Loeschen)

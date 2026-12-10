@@ -469,6 +469,16 @@ fittet sie dann **nacheinander automatisch**. Der **eigentliche Fit startet erst
 mit diesem Knopf — „+ Zur Warteschlange" reiht nur ein. („Fit starten (jetzt)"
 bleibt für den direkten Einzel-Lauf.)
 
+- **Ziel „ROI-Pixelkarte":** **„+ ROI-Pixelkarten zur Warteschlange …"** reiht
+  für die angehakten ROIs je eine **Pixelkarte** mit den aktuellen Einstellungen
+  des aktiven Modells ein (dasselbe geht im ROI-Reiter über **„+ Warteschlange"**).
+  Solche Einträge fitten **nur die ROI** und legen das Ergebnis als Pixelkarte
+  ROI × Modell ab — der Ganzkarten-Fit des Modells bleibt unberührt. In der Liste
+  stehen sie als „… · Pixelkarte ROI „Name"". Mit **„auch PCA-Zwilling"** folgt
+  eine Pixelkarte **„<Modell> (PCA)"** auf dem PCA-Signal; fehlt das Modell
+  „<Modell> (PCA)", wird es als Definition (ohne Ganzkarten-Fit) angelegt. Ganze
+  Karten und ROI-Pixelkarten dürfen in einer Warteschlange gemischt sein; nach
+  dem Lauf zeigen ROI- und Kombinieren-Reiter die neuen Ergebnisse.
 - **Ganze Karte vs. Pixel-Vorschau:** Der Fit-Modus (**„Ganze Karte"** /
   **„Nur aktuelles Pixel"**) wird **pro Eintrag** mit übernommen. Ganze-Karte-
   Einträge fitten die Karte + rechnen Karten. **Pixel-Vorschau-Einträge fitten
@@ -964,6 +974,26 @@ jedem Modell ausgewertet, das Elemente hat.
   oder per Klick auf eine Tabellenzeile mit Pixelkarte. **„Löschen"** daneben
   verwirft die angezeigte Karte. Die Karten werden mit der Session gespeichert
   (Unterordner `roi_maps/`).
+- **„+ Warteschlange"** (neben „ROI-Karte fitten") — fittet **nicht sofort**,
+  sondern stellt die Pixelkarte ROI × Modell in die **Fit-Warteschlange** des
+  Quant-Reiters (§6). Mit „Mittelspektrum mit allen Modellen" ein Eintrag je
+  Modell. Gedacht für teure Fits (Feinstruktur) über Nacht.
+
+**Ganzkarten-Fits im ROI-Reiter.** Sobald ein Modell im Quant-Reiter über die
+**ganze Karte** gefittet ist, legt der ROI-Reiter automatisch die ROI
+**„Gesamte Karte"** an. Dort erscheint der Fit jedes solchen Modells wie eine
+Pixelkarte: **„Gesamte Karte · Modell (Ganzkarten-Fit)"** unter „Karte:", in der
+Tabelle als **„✓ Ganzkarten-Fit"**. Das ist ein **Verweis**, keine Kopie: Es wird
+nichts neu gefittet und nichts doppelt gespeichert. Löschen geht deshalb nur im
+Quant-Reiter. Damit stehen ganze Karte und ROIs nebeneinander, mit denselben
+Werkzeugen (Anzeige, Gegenprobe, Netto-Kante, Kombinieren mit Datenquelle
+„ROI: Gesamte Karte"). Eine eigene Pixelkarte für „Gesamte Karte" ist weiter
+möglich (das Programm fragt nach, weil sie Rechenzeit und Speicher verdoppelt);
+sie hat dann Vorrang vor dem Verweis.
+
+> **Arbeitsteilung:** Im **Quant-Reiter** definierst und fittest du Modelle (ganze
+> Karte, Kalibrierung, Roh↔PCA, Vorlagen, Warteschlange). Der **ROI-Reiter** ist
+> die Ergebnis-Ansicht für ganze Karte und ROIs.
 
 **4. Netto-Kante (ELNES) — Bindungszustand**
 

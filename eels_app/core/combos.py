@@ -58,10 +58,14 @@ class RoiView:
         self._mi: Dict[str, Any] = {}
         self.locs: Dict[str, Tuple[int, int, int, int]] = {}
         self.entries: Dict[str, Dict[str, Any]] = {}
-        roi = rois.get(session, roi_name)
-        live = rois.map_sessions(session)
-        for model_name, e in (roi.get("maps") or {}).items():
-            ms = live.get(e.get("id"))
+        rois.get(session, roi_name)          # KeyError, wenn die ROI fehlt
+        for e in rois.map_entries(session):
+            if e["roi"] != roi_name:
+                continue
+            model_name = e["model"]
+            # Gespeicherte Pixelkarte oder (ROI „Gesamte Karte“) Verweis auf
+            # den Ganzkarten-Fit.
+            ms, _ = rois.get_map(session, roi_name, model_name)
             if ms is None:
                 continue
             try:

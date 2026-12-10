@@ -360,7 +360,7 @@ def build_report(session) -> Dict[str, Any]:
                                           "roi_map", "roi_elnes")],
         "roi_maps": [{k: e.get(k) for k in ("roi", "model", "loc", "fingerprint",
                                             "template", "time")}
-                     for e in _rois.map_entries(session)],
+                     for e in _rois.map_entries(session, include_virtual=False)],
         "rois": [dict(r) for r in getattr(session, "rois", None) or []],
         "notes": getattr(session, "notes", "") or "",
         "processing_log": list(getattr(session, "processing", None) or []),

@@ -105,6 +105,8 @@ class MainWindow(QMainWindow):
         self.roi_tab.is_busy = lambda: self.busy
         self.combine_tab.is_busy = lambda: self.busy
         self.roi_tab.get_quant_config = self.quant_tab.quant_config
+        self.roi_tab.enqueue_roi_map = self.quant_tab.enqueue_roi_map
+        self.quant_tab.on_queue_done = self._after_queue
         self.preprocess_tab.open_metadata = self.open_metadata
         # Pixel-Ausschluss (z. B. Pt-Schutzschicht): ein Editor fuer alle Reiter.
         self.quant_tab.open_exclusion = self.open_exclusion_dialog
@@ -192,6 +194,13 @@ class MainWindow(QMainWindow):
             self.combine_tab._refresh_model_combos()
             self.combine_tab.refresh_list()   # Status (veraltet?) aktualisieren
         self._update_view_menu()
+
+    def _after_queue(self) -> None:
+        """Nach der Fit-Warteschlange: neue Ganzkarten-Fits und Pixelkarten
+        im ROI-Reiter und im Kombinieren-Reiter sichtbar machen."""
+        self.roi_tab.refresh_models()
+        self.combine_tab._refresh_model_combos()
+        self.combine_tab.refresh_list()
 
     # ------------------------------------------------------------------
     # Globale HL-Anzeigequelle (roh / PCA-entrauscht)

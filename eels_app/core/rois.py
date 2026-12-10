@@ -373,27 +373,181 @@ def store_map(session: EELSSession, roi_name: str, model_name: str,
     return entry
 
 
-def map_entries(session: EELSSession) -> List[Dict[str, Any]]:
-    """Alle vorhandenen Pixelkarten: ``{roi, model, id, loc, color, ...}``."""
+def whole_fit_time(session: EELSSession, model_name: str) -> Optional[str]:
+    """Zeit des letzten Ganzkarten-Fits von ``model_name`` (Protokoll) oder None."""
+    for e in reversed(getattr(session, "processing", None) or []):
+        if e.get("model") != model_name:
+            continue
+        if e.get("step") not in ("fit_map", "fit_explicit"):
+            continue
+        if (e.get("params") or {}).get("whole_map") is False:
+            continue
+        return e.get("time")
+    return None
+
+
+def whole_fitted_models(session: EELSSession) -> List[str]:
+    """Modelle mit Live-Modell UND Ganzkarten-Fit (bzw. berechneten Karten)."""
     out = []
-    live = map_sessions(session)
-    for r in rois(session):
-        for model_name, e in (r.get("maps") or {}).items():
-            if e.get("id") in live:
-                out.append(dict(e, roi=r["name"], model=model_name,
-                                color=r.get("color")))
+    for name in session.model_names():
+        mi = session.get_model_instance(name)
+        if getattr(mi, "model", None) is None:
+            continue
+        if whole_fit_time(session, name) or mi.maps:
+            out.append(name)
     return out
 
 
+def whole_map_session(session: EELSSession, model_name: str):
+    """Sicht auf den Ganzkarten-Fit von ``model_name`` als Kartensession.
+
+    Eine leichte EELSSession, die NUR verweist (gleiches HL-Signal, gleiches
+    Live-Modell - nichts wird kopiert oder neu gefittet). So zeigt die ROI
+    „Gesamte Karte“ den Fit des Quant-Reiters wie eine Pixelkarte an. Wird nie
+    in ``roi_maps`` abgelegt/gespeichert. None ohne Ganzkarten-Fit."""
+    if model_name not in whole_fitted_models(session):
+        return None
+    src = session.get_model_instance(model_name)
+    view = EELSSession(f"Ganze Karte · {model_name}")
+    view.signal_hl = (session.signal_hl_pca
+                      if getattr(src, "source_signal", "raw") == "pca"
+                      and getattr(session, "signal_hl_pca", None) is not None
+                      else session.signal_hl)
+    mi = view.add_model(model_name)
+    mi.model = src.model
+    mi.elements = list(src.elements or [])
+    mi.fit_only_elements = list(src.fit_only_elements or [])
+    mi.quant_params = dict(src.quant_params or {})
+    mi.source_signal = getattr(src, "source_signal", "raw")
+    view._is_whole_view = True
+    return view
+
+
+def ensure_whole(session: EELSSession) -> Optional[Dict[str, Any]]:
+    """ROI „Gesamte Karte“ anlegen, sobald ein Modell ueber die ganze Karte
+    gefittet ist (damit dessen Fit im ROI-Reiter erscheint). Rueckgabe: die
+    NEU angelegte ROI, sonst None."""
+    if any(r.get("whole") for r in rois(session)):
+        return None
+    if not getattr(session, "has_hl", False) or not whole_fitted_models(session):
+        return None
+    return add_whole(session)
+
+
+def _whole_loc(session: EELSSession):
+    shp = nav_shape(session)
+    if shp is None:
+        return None
+    nx, ny = shp
+    return (0, 0, nx, ny)
+
+
+def _virtual_entry(session: EELSSession, roi: Dict[str, Any], model_name: str):
+    """Kartenverweis „Gesamte Karte × Modell“ auf den Ganzkarten-Fit."""
+    loc = _whole_loc(session)
+    if loc is None:
+        return None
+    fp, tpl = _settings_fingerprint(session, model_name)
+    mi = session.get_model_instance(model_name)
+    return {"id": None, "virtual": True, "loc": list(loc),
+            "time": whole_fit_time(session, model_name),
+            "fingerprint": fp, "template": tpl,
+            "source": "pca" if getattr(mi, "source_signal", "raw") == "pca"
+            else "raw"}
+
+
+def map_entries(session: EELSSession,
+                include_virtual: bool = True) -> List[Dict[str, Any]]:
+    """Alle vorhandenen Pixelkarten: ``{roi, model, id, loc, color, ...}``.
+
+    ``include_virtual``: fuer die ROI „Gesamte Karte“ auch Verweise auf die
+    Ganzkarten-Fits der Modelle (``virtual=True``, ohne eigene Kopie), sofern
+    fuer das Modell keine eigene Pixelkarte dieser ROI existiert."""
+    out = []
+    live = map_sessions(session)
+    whole = whole_fitted_models(session) if include_virtual else []
+    for r in rois(session):
+        stored = {}
+        for model_name, e in (r.get("maps") or {}).items():
+            if e.get("id") in live:
+                stored[model_name] = e
+                out.append(dict(e, roi=r["name"], model=model_name,
+                                color=r.get("color")))
+        if r.get("whole"):
+            for model_name in whole:
+                if model_name in stored:
+                    continue
+                v = _virtual_entry(session, r, model_name)
+                if v:
+                    out.append(dict(v, roi=r["name"], model=model_name,
+                                    color=r.get("color")))
+    return out
+
+
+def map_entry(session: EELSSession, roi_name: str, model_name: str):
+    """Eintrag des Paares (gespeichert oder Verweis auf den Ganzkarten-Fit)."""
+    for e in map_entries(session):
+        if e["roi"] == roi_name and e["model"] == model_name:
+            return e
+    return None
+
+
+def is_virtual(session: EELSSession, roi_name: str, model_name: str) -> bool:
+    e = map_entry(session, roi_name, model_name)
+    return bool(e and e.get("virtual"))
+
+
 def get_map(session: EELSSession, roi_name: str, model_name: str):
-    """``(kartensession, loc)`` des Paares oder ``(None, None)``."""
+    """``(kartensession, loc)`` des Paares oder ``(None, None)``.
+
+    ROI „Gesamte Karte“ ohne eigene Pixelkarte: Sicht auf den Ganzkarten-Fit
+    des Modells (:func:`whole_map_session`)."""
     try:
-        e = (get(session, roi_name).get("maps") or {}).get(model_name)
+        roi = get(session, roi_name)
     except KeyError:
         return None, None
-    if not e or e.get("id") not in map_sessions(session):
-        return None, None
-    return map_sessions(session)[e["id"]], tuple(e["loc"])
+    e = (roi.get("maps") or {}).get(model_name)
+    if e and e.get("id") in map_sessions(session):
+        return map_sessions(session)[e["id"]], tuple(e["loc"])
+    if roi.get("whole"):
+        view = whole_map_session(session, model_name)
+        if view is not None:
+            return view, _whole_loc(session)
+    return None, None
+
+
+def fit_pixel_map(session: EELSSession, roi_name: str, model_name: str,
+                  cfg: Dict[str, Any], progress_cb=None) -> Dict[str, Any]:
+    """ROI ``roi_name`` pixelweise mit den Einstellungen ``cfg`` (Format
+    ``QuantTab.quant_config``) fitten und als Pixelkarte ROI × ``model_name``
+    ablegen; vorhandenes Mittelspektrum-Ergebnis gegen die neue Karte pruefen.
+
+    Gemeinsamer Weg fuer den ROI-Reiter und die Fit-Warteschlange.
+    Rueckgabe: der gespeicherte Karten-Eintrag."""
+    from . import quantification as q
+    if not cfg or not cfg.get("elements"):
+        raise ValueError(f"Modell '{model_name}' hat keine Elemente.")
+    x0, y0, x1, y1 = rect(get(session, roi_name))
+    map_sess, loc = q.fit_roi_maps(
+        session, x0, y0, x1, y1,
+        elements=cfg["elements"], gos=cfg.get("gos", "dft"),
+        fit_ranges=cfg.get("fit_ranges") or None,
+        fine_structure=bool(cfg.get("fine_structure", False)),
+        use_low_loss=bool(cfg.get("use_low_loss", True)),
+        method=cfg.get("method", "smart"),
+        beam_energy=cfg.get("beam_energy"),
+        convergence_angle=cfg.get("convergence_angle"),
+        collection_angle=cfg.get("collection_angle"),
+        free_edge_onsets=cfg.get("free_edge_onsets"),
+        progress_cb=progress_cb, reference=cfg.get("reference"),
+        explicit=cfg.get("explicit"), source=cfg.get("source", "raw"),
+        pre_edges_bg=bool(cfg.get("pre_edges_bg", False)))
+    entry = store_map(session, roi_name, model_name, map_sess, loc, cfg=cfg)
+    try:
+        refresh_map_check(session, roi_name, model_name, cfg)
+    except Exception:  # noqa: BLE001 - Gegenprobe ist optional
+        pass
+    return entry
 
 
 def remove_map(session: EELSSession, roi_name: str, model_name: str) -> None:
@@ -734,10 +888,11 @@ def result_rows(session: EELSSession, include_maps: bool = False
     elements: List[str] = []
     rows: List[Dict[str, Any]] = []
     existing = set(session.model_names())
-    live = map_sessions(session)
+    all_maps: Dict[str, Dict[str, Any]] = {}
+    for e in map_entries(session):
+        all_maps.setdefault(e["roi"], {})[e["model"]] = e
     for roi in rois(session):
-        maps = {m: e for m, e in (roi.get("maps") or {}).items()
-                if e.get("id") in live}
+        maps = all_maps.get(roi["name"], {})
         results = roi.get("results") or {}
         models = list(results)
         if include_maps:

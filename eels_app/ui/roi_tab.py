@@ -75,6 +75,9 @@ class RoiTab(QWidget):
         self.log = log
         self.is_busy = lambda: False
         self.get_quant_config = None   # vom Hauptfenster gesetzt
+        # enqueue_roi_map(roi, modell) -> bool: Pixelkarte in die Fit-
+        # Warteschlange des Quant-Reiters stellen (vom Hauptfenster gesetzt).
+        self.enqueue_roi_map = None
         self._rect = None              # gezogenes, (noch) nicht gespeichertes Rechteck
         self._current: Optional[str] = None   # Name der ausgewaehlten ROI
         self._filling = False          # verhindert Rueckkopplung Liste/Tabelle
@@ -163,7 +166,18 @@ class RoiTab(QWidget):
                                 "desselben Paares ersetzt nur diese).")
         self.btn_fit.setEnabled(False)
         self.btn_fit.clicked.connect(self._fit)
-        va.addWidget(self.btn_fit)
+        fit_row = QHBoxLayout()
+        fit_row.addWidget(self.btn_fit, 1)
+        self.btn_fit_queue = QPushButton("+ Warteschlange")
+        self.btn_fit_queue.setToolTip(
+            "Die Pixelkarte NICHT jetzt fitten, sondern in die Fit-Warteschlange\n"
+            "(Reiter Quantifizierung) stellen - z. B. teure Feinstruktur-Fits\n"
+            "über Nacht. Einstellungen werden jetzt eingefroren. Mit „allen\n"
+            "Modellen“: ein Eintrag je Modell.")
+        self.btn_fit_queue.setEnabled(False)
+        self.btn_fit_queue.clicked.connect(self._queue_fit)
+        fit_row.addWidget(self.btn_fit_queue)
+        va.addLayout(fit_row)
         self.lbl = QLabel("-")
         self.lbl.setWordWrap(True)
         self.lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -544,6 +558,7 @@ class RoiTab(QWidget):
         has_target = self._current is not None or self._rect is not None
         self.btn_fit_spec.setEnabled(has_target)
         self.btn_fit.setEnabled(has_target)
+        self.btn_fit_queue.setEnabled(has_target and bool(self.enqueue_roi_map))
         self.btn_elnes.setEnabled(has_target)
         self.btn_add.setEnabled(self._rect is not None)
         for wd in (self.tl_mode, self.tl_frac, self.tl_lo, self.tl_hi,
@@ -838,48 +853,59 @@ class RoiTab(QWidget):
         roi_name = self._ensure_roi()
         if roi_name is None:
             return
-        x0, y0, x1, y1 = roimod.rect(roimod.get(self.session, roi_name))
+        if roimod.get(self.session, roi_name).get("whole") and \
+                model_name in roimod.whole_fitted_models(self.session):
+            if QMessageBox.question(
+                    self, "Gesamte Karte",
+                    f"Modell '{model_name}' ist bereits über die ganze Karte "
+                    "gefittet - die ROI „Gesamte Karte“ zeigt diesen Fit schon "
+                    "an.\n\nTrotzdem eine eigene Pixelkarte rechnen (doppelte "
+                    "Rechenzeit und Speicher)?",
+                    QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+                return
 
         def fn(progress_cb=None):
-            roi, loc = qmod.fit_roi_maps(
-                self.session, x0, y0, x1, y1,
-                elements=cfg["elements"], gos=cfg["gos"],
-                fit_ranges=cfg["fit_ranges"] or None,
-                fine_structure=cfg["fine_structure"],
-                use_low_loss=cfg["use_low_loss"], method=cfg["method"],
-                beam_energy=cfg.get("beam_energy"),
-                convergence_angle=cfg.get("convergence_angle"),
-                collection_angle=cfg.get("collection_angle"),
-                free_edge_onsets=cfg.get("free_edge_onsets"),
-                progress_cb=progress_cb, reference=cfg.get("reference"),
-                explicit=cfg.get("explicit"), source=cfg.get("source", "raw"),
-                pre_edges_bg=bool(cfg.get("pre_edges_bg", False)))
-            return roi, loc
+            return roimod.fit_pixel_map(self.session, roi_name, model_name, cfg,
+                                        progress_cb=progress_cb)
 
-        def on_done(res):
-            roi, loc = res
-            roimod.store_map(self.session, roi_name, model_name, roi, loc,
-                             cfg=cfg)
-            # Vorhandenes Mittelspektrum-Ergebnis gegen die neue Pixelkarte
-            # pruefen (falls die ganze Karte nicht gefittet ist).
-            try:
-                roimod.refresh_map_check(self.session, roi_name, model_name, cfg)
-            except Exception as exc:  # noqa: BLE001
-                self.log(f"Gegenprobe nicht aktualisiert: {exc}")
+        def on_done(_entry):
             self.log(f"ROI-Karte gefittet: ROI „{roi_name}“, Modell "
                      f"'{model_name}'.")
-            self._map_sel = (roi_name, model_name)
-            self._refresh_list(select=roi_name)
-            self._refresh_table(select=self._map_sel)
-            self._sync_map_combo()
-            self._replot()
-            self.right_tabs.setCurrentWidget(self._panel_scroll)
-            # Mittel-Vorschau: Modellkurve jetzt aus der neuen Pixelkarte
-            # (nach Ende des Workers, sonst blockiert is_busy).
-            QTimer.singleShot(0, self._show_mean_preview)
+            self.show_new_map(roi_name, model_name)
 
         self.run_async(fn, on_done, f"Fitte ROI-Karte „{roi_name}“ ...",
                        with_progress=True)
+
+    def show_new_map(self, roi_name: str, model_name: str) -> None:
+        """Nach einem Pixelkarten-Fit (auch aus der Warteschlange) anzeigen."""
+        self._map_sel = (roi_name, model_name)
+        self._refresh_list(select=roi_name)
+        self._refresh_table(select=self._map_sel)
+        self._sync_map_combo()
+        self._replot()
+        self.right_tabs.setCurrentWidget(self._panel_scroll)
+        # Mittel-Vorschau: Modellkurve jetzt aus der neuen Pixelkarte
+        # (nach Ende des Workers, sonst blockiert is_busy).
+        QTimer.singleShot(0, self._show_mean_preview)
+
+    def _queue_fit(self) -> None:
+        """Pixelkarte(n) der gewaehlten ROI in die Fit-Warteschlange stellen
+        (ein Eintrag je Modell; mit „allen Modellen“ fuer jedes Modell)."""
+        if not self.enqueue_roi_map:
+            return
+        roi_name = self._ensure_roi()
+        if roi_name is None:
+            return
+        names = (self._models_to_fit() if self.chk_all_models.isChecked()
+                 else [self.cfg_model_combo.currentText()])
+        added = 0
+        for name in [n for n in names if n]:
+            if self.enqueue_roi_map(roi_name, name):
+                added += 1
+        if added:
+            self.log(f"{added} Pixelkarte(n) der ROI „{roi_name}“ in die "
+                     "Warteschlange gestellt (Quantifizierung → „▶ Warteschlange "
+                     "fitten“).")
 
     def _add_whole(self) -> None:
         if not self.session.has_hl:
@@ -1107,8 +1133,14 @@ class RoiTab(QWidget):
                     c.setForeground(QBrush(QColor("#9a6700")))
                 self.table.setItem(i, 2 + len(elements), c)
                 mp = row.get("map")
-                pk = QTableWidgetItem("✓ anzeigen" if mp else "–")
-                if mp:
+                pk = QTableWidgetItem(
+                    ("✓ Ganzkarten-Fit" if mp.get("virtual") else "✓ anzeigen")
+                    if mp else "–")
+                if mp and mp.get("virtual"):
+                    pk.setToolTip("Zeile wählen → Fit der ganzen Karte (Quant-"
+                                  "Reiter) im Reiter „ROI-Karte“ - Verweis, "
+                                  "keine Kopie.")
+                elif mp:
                     pk.setToolTip("Zeile wählen → Pixelkarte im Reiter "
                                   "„ROI-Karte“ (" + (mp.get("time") or "")
                                   .replace("T", " ") + ")")
@@ -1212,17 +1244,33 @@ class RoiTab(QWidget):
         self.map_combo.blockSignals(True)
         self.map_combo.clear()
         for e, key in zip(entries, keys):
-            self.map_combo.addItem(_swatch(e.get("color") or "#888888"),
-                                   f"{e['roi']} · {e['model']}", key)
+            txt = f"{e['roi']} · {e['model']}"
+            if e.get("virtual"):
+                txt += " (Ganzkarten-Fit)"
+            self.map_combo.addItem(_swatch(e.get("color") or "#888888"), txt, key)
+            if e.get("virtual"):
+                self.map_combo.setItemData(
+                    self.map_combo.count() - 1,
+                    "Verweis auf den Fit der ganzen Karte im Quantifizierungs-"
+                    "Reiter (keine Kopie).", Qt.ToolTipRole)
         if self._map_sel:
             self.map_combo.setCurrentIndex(keys.index(self._map_sel))
         self.map_combo.blockSignals(False)
-        self.btn_map_del.setEnabled(bool(keys))
+        self._update_map_del()
+
+    def _update_map_del(self) -> None:
+        """Loeschen nur fuer eigene Pixelkarten (Ganzkarten-Fit: Quant-Reiter)."""
+        virt = bool(self._map_sel) and roimod.is_virtual(self.session, *self._map_sel)
+        self.btn_map_del.setEnabled(bool(self._map_sel) and not virt)
+        self.btn_map_del.setToolTip(
+            "Der Ganzkarten-Fit wird im Quantifizierungs-Reiter verwaltet."
+            if virt else "Die angezeigte Pixelkarte verwerfen.")
 
     def _on_map_combo(self, idx: int) -> None:
         key = self.map_combo.itemData(idx)
         if key and tuple(key) != self._map_sel:
             self._map_sel = tuple(key)
+            self._update_map_del()
             self._replot()
 
     def _show_map(self, roi_name: str, model_name: str) -> None:
@@ -1238,6 +1286,8 @@ class RoiTab(QWidget):
         if not self._map_sel:
             return
         roi_name, model_name = self._map_sel
+        if roimod.is_virtual(self.session, roi_name, model_name):
+            return
         if QMessageBox.question(
                 self, "Pixelkarte löschen",
                 f"Pixelkarte „{roi_name} · {model_name}“ verwerfen?",
@@ -1262,9 +1312,27 @@ class RoiTab(QWidget):
     def refresh_models(self) -> None:
         """Nach Aenderungen an den Modellen (neu/umbenannt/geloescht)."""
         self._refresh_model_combo()
+        self._ensure_whole()
         self.refresh_checks()
         self._refresh_table()
+        before = self._map_sel
+        self._sync_map_combo()
+        if self._map_sel != before:
+            self._replot()
         self.elnes_panel.refresh()      # Status „≠ Einstellungen“
+
+    def _ensure_whole(self) -> None:
+        """ROI „Gesamte Karte“ automatisch anlegen, sobald es Ganzkarten-Fits
+        gibt - deren Karten erscheinen dann wie Pixelkarten."""
+        try:
+            r = roimod.ensure_whole(self.session)
+        except Exception:  # noqa: BLE001
+            r = None
+        if r is not None:
+            self._refresh_list()
+            self._update_boxes()
+            self.log(f"ROI „{r['name']}“ angelegt - zeigt die Ganzkarten-Fits "
+                     "der Modelle (Reiter „ROI-Karte“).")
 
     def refresh_checks(self) -> None:
         """Karten-Gegenproben aller Ergebnisse neu bestimmen - z. B. nachdem
@@ -1337,6 +1405,7 @@ class RoiTab(QWidget):
         self._rect = None
         self.refresh_navigator()
         self._refresh_model_combo()
+        self._ensure_whole()
         self._refresh_list()
         self._refresh_table()
         self._map_sel = None
