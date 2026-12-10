@@ -198,7 +198,10 @@ die rauschdominierten weg. **Das Rohsignal bleibt unangetastet** — das entraus
 Signal wird separat gehalten und ist überall optional zuschaltbar.
 
 1. **„PCA-Zerlegung berechnen"** — zerlegt das HL-SI (Poisson-Normierung für
-   Zähldaten ist Standard). Rechnet noch nichts um. **„PCA ab (eV)"** schließt
+   Zähldaten ist Standard). Kleine **negative Werte** (Dunkelstrom-Rauschen bei
+   sehr wenigen Counts) setzt das Programm dafür in der Arbeitskopie auf 0 —
+   Anzahl und Minimum stehen im Protokoll, das Rohsignal bleibt unverändert.
+   Rechnet noch nichts um. **„PCA ab (eV)"** schließt
    optional die ersten Kanäle aus — sinnvoll, wenn eine Komponente nur aus einer
    Spitze ganz am Spektrumanfang besteht (Detektorrand oder Rand nach dem
    ZLP-Alignment). Diese Kanäle bleiben im PCA-Signal roh.

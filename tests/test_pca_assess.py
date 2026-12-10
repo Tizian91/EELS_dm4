@@ -125,6 +125,23 @@ class TestPCAStartEnergyAndThickness(unittest.TestCase):
         with self.assertRaises(ValueError):
             pp.pca_decompose(sess, e_start=10_000.0)
 
+    def test_negative_values_clipped_for_poisson(self):
+        """Dunkelstrom-Rauschen (negative Werte) darf die Poisson-PCA nicht
+        abbrechen; das Rohsignal bleibt unveraendert, Anzahl wird protokolliert."""
+        sess = _synthetic_session()
+        sess.signal_hl.data[0, 0, -5:] = -1.5
+        raw = sess.signal_hl.data.copy()
+        pp.pca_decompose(sess)
+        clip = sess.pca_params["clipped_negatives"]
+        self.assertEqual(clip["n"], 5)
+        self.assertAlmostEqual(clip["min"], -1.5)
+        np.testing.assert_array_equal(sess.signal_hl.data, raw)
+        pp.pca_reconstruct(sess, 3)
+        rec = [p for p in sess.processing if p["step"] == "pca"][-1]
+        self.assertEqual(rec["params"]["negative_values_clipped_to_0"]["n"], 5)
+        pp.pca_decompose(sess, normalize_poisson=False)    # ohne Poisson: nichts
+        self.assertNotIn("clipped_negatives", sess.pca_params)
+
     def test_thickness_correlation(self):
         sess = _synthetic_session()
         m = pp.pca_component_metrics(sess)

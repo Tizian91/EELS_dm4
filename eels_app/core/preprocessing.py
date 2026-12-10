@@ -312,6 +312,20 @@ def pca_decompose(
         e_used = float(work.axes_manager.signal_axes[0].axis[0])
     else:
         work = sig.deepcopy()
+    # Poisson-Normierung verlangt Werte >= 0. Nach Dunkelstrom-Abzug haben
+    # Kanaele mit sehr wenigen Counts Rauschen um 0 (kleine negative Werte) -
+    # HyperSpy bricht dann ab. Nur in der ARBEITSKOPIE auf 0 setzen (Rohsignal
+    # bleibt unveraendert); Anzahl/Minimum werden protokolliert.
+    clipped = None
+    if normalize_poisson:
+        import numpy as np
+        data = np.asarray(work.data)
+        neg = data < 0
+        n_neg = int(neg.sum())
+        if n_neg:
+            clipped = {"n": n_neg, "fraction": float(n_neg / data.size),
+                       "min": float(data.min())}
+            work.data = np.where(neg, 0, data).astype(data.dtype, copy=False)
     work.decomposition(
         normalize_poissonian_noise=bool(normalize_poisson),
         algorithm=algorithm,
@@ -324,11 +338,16 @@ def pca_decompose(
     }
     if e_used is not None:
         session.pca_params["e_start"] = e_used
+    if clipped:
+        session.pca_params["clipped_negatives"] = clipped
     session.add_log(
         f"PCA-Zerlegung ({algorithm}, Poisson-Normierung="
         f"{bool(normalize_poisson)}"
         + (f", ab {e_used:.1f} eV" if e_used is not None else "")
         + ") auf dem High-Loss-Signal."
+        + (f" {clipped['n']} negative Werte ({100 * clipped['fraction']:.2f} %, "
+           f"min {clipped['min']:.2f}; Dunkelstrom-Rauschen) fuer die Zerlegung "
+           "auf 0 gesetzt." if clipped else "")
     )
     return session
 
@@ -387,6 +406,9 @@ def pca_reconstruct(session: EELSSession, n_components: int) -> EELSSession:
                    **({"start_energy_eV": session.pca_params["e_start"]}
                       if session.pca_params.get("e_start") is not None else {}),
                    n_components=n,
+                   **({"negative_values_clipped_to_0": dict(
+                       session.pca_params["clipped_negatives"])}
+                      if session.pca_params.get("clipped_negatives") else {}),
                    **({"assessment": dict(session.pca_params["assessment"])}
                       if session.pca_params.get("assessment") else {}))
     return session

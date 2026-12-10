@@ -606,6 +606,12 @@ class PreprocessTab(QWidget):
         def on_done(result):
             scree, metrics = result
             self._pca_scree_info, self._pca_metrics = scree, metrics
+            clip = (self.session.pca_params or {}).get("clipped_negatives")
+            if clip:
+                self.log(f"PCA: {clip['n']} negative Werte "
+                         f"({100 * clip['fraction']:.2f} %, min {clip['min']:.2f}) "
+                         "für die Poisson-Normierung auf 0 gesetzt "
+                         "(Dunkelstrom-Rauschen; Rohsignal unverändert).")
             y = scree["y"]
             assess = {k: scree.get(k) for k in ("elbow_n", "floor_n")}
             if metrics:
