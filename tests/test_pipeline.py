@@ -212,20 +212,40 @@ class TestQuantification(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_roi_persist(self):
+        """Alte Session (eine ROI-Karte in roi_session, Ordner roi/) wird beim
+        Laden als benannte ROI „ROI 1" in roi_maps uebernommen und uebersteht
+        danach Speichern/Laden im neuen Format (roi_maps/<id>/)."""
+        from eels_app.core import rois
+
         roi, loc = q.fit_roi_maps(self.sess, 1, 0, 4, 1, ["Mo", "S"], gos="dft",
                                   fit_ranges=[[150.0, 420.0]])
         holder = EELSSession()
-        holder.roi_session = roi
+        holder.roi_session = roi        # altes Format
         holder.roi_location = loc
         tmp = tempfile.mkdtemp()
         try:
             folder = holder.save(os.path.join(tmp, "sess"))
+            self.assertTrue(os.path.isdir(os.path.join(folder, "roi")))
+
+            def check(s):
+                self.assertIsNone(s.roi_session)          # migriert
+                self.assertEqual(rois.names(s), ["ROI 1"])
+                self.assertEqual(rois.rect(rois.get(s, "ROI 1")), (1, 0, 4, 1))
+                msess, mloc = rois.get_map(s, "ROI 1", rois.LEGACY_MAP_MODEL)
+                self.assertIsNotNone(msess)
+                self.assertIsNotNone(msess.model)         # eingebettetes Modell
+                self.assertEqual(list(mloc), [1, 0, 5, 2])
+                maps = q.compute_maps(msess, as_atomic_percent=True)
+                self.assertEqual(set(maps), {"Mo", "S"})
+
             s2 = EELSSession.load(folder)
-            self.assertIsNotNone(s2.roi_session)
-            self.assertIsNotNone(s2.roi_session.model)   # eingebettetes Modell
-            self.assertEqual(list(s2.roi_location), [1, 0, 5, 2])
-            maps = q.compute_maps(s2.roi_session, as_atomic_percent=True)
-            self.assertEqual(set(maps), {"Mo", "S"})
+            check(s2)
+
+            # Erneut speichern: neues Format, alter Ordner roi/ verschwindet
+            folder2 = s2.save(os.path.join(tmp, "sess"))
+            self.assertFalse(os.path.isdir(os.path.join(folder2, "roi")))
+            self.assertTrue(os.path.isdir(os.path.join(folder2, "roi_maps")))
+            check(EELSSession.load(folder2))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
