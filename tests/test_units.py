@@ -99,8 +99,48 @@ class TestExport(unittest.TestCase):
                 text = f.read()
             self.assertIn("Mo", text)
             self.assertIn("median", text)
+            # Karten-Datei: x, y, Wert - eine Zeile je Pixel, Zeile 0 oben
+            with open(os.path.join(tmp, "map_Mo.csv"), encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            self.assertEqual(lines[0], "x (px),y (px),Mo (at%)")
+            self.assertEqual(lines[1:], ["0,0,1", "1,0,2", "0,1,3", "1,1,4"])
+            # altes Gitter weiter moeglich
+            ex.write_results_csv(tmp, maps, layout="grid")
+            with open(os.path.join(tmp, "map_S.csv"), encoding="utf-8") as f:
+                self.assertEqual(f.read().splitlines()[0], "5,6")
         finally:
             import shutil
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_map_xy_csv_calibrated_with_mask(self):
+        import os
+        import shutil
+        import tempfile
+        import hyperspy.api as hs
+        from eels_app.core import export as ex
+        sig = hs.signals.Signal2D(np.array([[1.0, np.nan, 3.0], [4.0, 5.0, 6.0]]))
+        for ax in sig.axes_manager.signal_axes:
+            ax.scale, ax.units = 4.5, "nm"
+        mask = np.array([[True, True, False], [True, True, True]])
+        tmp = tempfile.mkdtemp()
+        try:
+            p = ex.write_map_xy_csv(os.path.join(tmp, "m.csv"), sig, "N/Mo", mask=mask)
+            with open(p, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            self.assertEqual(lines[0], "x (nm),y (nm),N/Mo,Maske (1=behalten)")
+            self.assertEqual(len(lines), 7)
+            self.assertEqual(lines[2], "4.5,0,,1")       # NaN -> leer
+            self.assertEqual(lines[3], "9,0,3,0")        # ausgeschlossen
+            self.assertEqual(lines[4], "0,4.5,4,1")
+            # µm-kalibrierte Karte -> Koordinaten in nm
+            for ax in sig.axes_manager.signal_axes:
+                ax.scale, ax.units = 0.002, "µm"
+            p = ex.write_map_xy_csv(os.path.join(tmp, "u.csv"), sig, "v")
+            with open(p, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            self.assertEqual(lines[0], "x (nm),y (nm),v")
+            self.assertEqual(lines[2], "2,0,")
+        finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
 

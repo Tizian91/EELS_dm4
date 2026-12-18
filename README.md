@@ -142,8 +142,8 @@ Ausbaustufe 2 — **Quantifizierung**:
   Overlay; gilt für Quant-, ROI- (verschoben) und kombinierte Karten.
   **Glätten** auch im ROI- und Kombinieren-Reiter
 - Fit-Vorschau (summierte Daten vs. Modell)
-- Export: Bilder über den Figuren-Editor **oder** **Daten als CSV** (Karten als
-  2D-Gitter + `summary.csv` mit Statistik je Element: Mittel/Median/maskiert)
+- Export: Bilder über den Figuren-Editor **oder** **Daten als CSV** (je Karte
+  Spalten x, y, Wert + `summary.csv` mit Statistik je Element: Mittel/Median/maskiert)
 - Berichteter Mittelwert berücksichtigt die **Vakuum-Maske** (robuster)
 
 > Hinweis Geschwindigkeit: Die **Feinstruktur** verlangsamt den Fit ~17× (≈50 s/Pixel

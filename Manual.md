@@ -650,7 +650,7 @@ Die Formen gelten im Pixelgitter der **vollen** Karte und werden für ROI-Karten
 automatisch verschoben. Sie werden mit der Session gespeichert und im
 Verarbeitungsprotokoll vermerkt. Ausgeschlossene Pixel sind **transparent** und
 fehlen in: Mittelwerten (Statuszeile „n Pixel ausgeschlossen"), `summary.csv`
-(maskierte Spalten; die Gitter-CSVs bleiben vollständig), Dicken-Trend-Fit,
+(maskierte Spalten; die Karten-CSVs bleiben vollständig und tragen eine Spalte „Maske“), Dicken-Trend-Fit,
 Dicke-Korrelation, RGB, Linienprofil, **Kalibrierung** (immer — auch wenn
 „Vakuum-Maske bei Mittelung" aus ist), **Anker-Faktor/Konsistenzkarte**
 (Kombinieren) und Übersichtsbild-Overlay. Gefittet wird weiterhin alles (kein
@@ -708,8 +708,11 @@ Karten-Reiter" und gleichem Modell mit exakt denselben Parametern).
 - **„Bearbeiten & Export …"** — Figuren-Editor (Bilder als PNG/PDF/SVG/TIFF,
   gesamt oder Subfiguren einzeln); siehe Abschnitt 10.
 - **„Daten exportieren (CSV) …"** — schreibt die **aktuell angezeigten** Karten
-  (inkl. Element-Auswahl/Renormierung) als **2D-CSV-Gitter** (`map_<Element>.csv`)
-  plus eine **`summary.csv`** mit **Statistik je Element** (Mittel/Median; bei
+  (inkl. Element-Auswahl/Renormierung), je Karte als `map_<Element>.csv` mit den
+  Spalten **x, y, Wert** (eine Zeile je Pixel; x/y in nm, wenn die Karte
+  kalibriert ist, sonst in Pixeln; y wächst wie in der Anzeige nach unten; bei
+  aktiver Maske zusätzlich die Spalte „Maske (1=behalten)“, ausgeschlossene
+  Pixel bleiben mit ihrem Wert drin) plus eine **`summary.csv`** mit **Statistik je Element** (Mittel/Median; bei
   aktiver Vakuum-Maske zusätzlich die maskierten Werte) und einem Kopf mit der
   verwendeten Kalibrierung. Für die Weiterverarbeitung/Archivierung der Rohzahlen.
 

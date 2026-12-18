@@ -669,8 +669,9 @@ class QuantTab(QWidget):
         btn_edit.clicked.connect(self._open_editor)
         row.addWidget(btn_edit)
         btn_csv = QPushButton("Daten exportieren (CSV) ...")
-        btn_csv.setToolTip("Schreibt die (angezeigten) Karten als 2D-CSV-Gitter "
-                           "plus eine summary.csv mit Statistik je Element "
+        btn_csv.setToolTip("Schreibt je angezeigter Karte eine CSV mit den Spalten "
+                           "x, y, Wert (x/y in nm, falls kalibriert, sonst Pixel; "
+                           "Zeile 0 oben) plus eine summary.csv mit Statistik je Element "
                            "(Mittel/Median, bei aktiver Maske auch maskiert).")
         btn_csv.clicked.connect(self._export_csv)
         row.addWidget(btn_csv)
