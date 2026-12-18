@@ -479,5 +479,122 @@ class TestReferenceAndReport(_Patched):
         self.assertEqual(p.ui_recipe()["factor_source"]["session"], "N50")
 
 
+class TestThickness(_Patched):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = qapp()
+
+    def _arrays(self, dependent: bool):
+        rng = np.random.default_rng(7)
+        y, x = np.mgrid[0:64, 0:64]
+        t = 0.6 + 0.4 * np.sin(2 * np.pi * x / 40) * np.cos(2 * np.pi * y / 50)
+        N = np.full((64, 64), 10.0)
+        if dependent:
+            Z = 4.0 * (1 - 0.3 * (t - 0.6)) + rng.normal(0, 0.05, t.shape)
+        else:   # Domänen unabhängig von t
+            Z = 4.0 * (1 + 0.05 * np.sign(np.sin(2 * np.pi * (x + y) / 24))) \
+                + rng.normal(0, 0.05, t.shape)
+        return Z, N, np.ones(t.shape, bool), t
+
+    def test_dependent_ratio_explained_by_thickness(self):
+        Z, N, valid, t = self._arrays(True)
+        rows = ratios.thickness_scale_analysis(Z, N, valid, t, pixel=(1.0, "nm"))
+        self.assertEqual([r["bin"] for r in rows], [1, 2, 4, 8])
+        r4 = rows[2]
+        self.assertLess(r4["r"], -0.9)
+        self.assertGreater(r4["homogeneity"], 3)
+        self.assertLess(r4["homogeneity_detrended"], ratios.HOMOGENEOUS_MAX)
+        self.assertLess(r4["delta_rel"], 0)
+        self.assertGreater(r4["t_homogeneity"], 3)       # Dicke variiert selbst
+        v = ratios.thickness_verdict({"label": "t/λ", "scales": rows})
+        self.assertIn("dickenabhängig", v)
+        self.assertIn("überwiegend", v)
+        self.assertIn("homogen", v)
+
+    def test_independent_structure_not_explained(self):
+        Z, N, valid, t = self._arrays(False)
+        rows = ratios.thickness_scale_analysis(Z, N, valid, t)
+        r4 = rows[2]
+        self.assertLess(abs(r4["r"]), 0.3)
+        self.assertGreater(r4["homogeneity_detrended"], 3)
+        self.assertIn("kommt nicht von der Dicke",
+                      ratios.thickness_verdict({"scales": rows}))
+
+    def test_blocks_need_valid_thickness(self):
+        Z, N, valid, t = self._arrays(True)
+        t = t.copy()
+        t[0, 0] = np.nan
+        r2, t2 = ratios.binned_pair(Z, N, valid, t, 1.0, 2)
+        self.assertTrue(np.isnan(r2[0, 0]) and np.isnan(t2[0, 0]))
+        self.assertEqual(int(np.isfinite(r2).sum()), 32 * 32 - 1)
+
+    def test_compute_hold_status_csv_report(self):
+        s = _session(N=np.tile(np.linspace(2, 6, 5), (4, 1)))
+        s.thickness_tlambda = hs.signals.Signal2D(np.tile(np.linspace(0.5, 0.9, 5), (4, 1)))
+        res = ratios.compute(s, _recipe())
+        th = res["stats"]["thickness"]
+        self.assertEqual(th["label"], "t/λ")
+        self.assertGreater(th["scales"][0]["r"], 0.99)
+        self.assertIsNotNone(res["_arrays"]["t"])
+        e = ratios.hold(s, _recipe(), res)
+        self.assertNotIn("_arrays", e)
+        self.assertEqual(ratios.status(s, e)[0], "ok")
+        rec = [p for p in s.processing if p["step"] == "ratio_hold"][-1]["params"]
+        self.assertIn("1x1", rec["thickness_r_by_binning"])
+        # Dicke neu bestimmt -> veraltet
+        s.thickness_tlambda = hs.signals.Signal2D(np.full((4, 5), 0.7))
+        code, why = ratios.status(s, e)
+        self.assertEqual(code, "stale")
+        self.assertIn("Dickenkarte geändert", why)
+        # Block-CSV
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "b.csv")
+        self.assertEqual(ratios.write_blocks_csv(res["_arrays"], 1, path, "N/Mo"), 20)
+        # Zusammenfassung
+        from eels_app.core import report
+        rep = report.build_report(s)
+        self.assertIn("1x1", rep["ratios"][0]["thickness_r_by_binning"])
+        md = report.report_markdown(rep)
+        self.assertIn("r mit Dicke", md)
+        self.assertIn("Dicken-Korrelation", md)
+        self.assertIn("thickness map (t/λ)", report.methods_text(rep))
+
+    def test_roi_crops_thickness(self):
+        s = _session()
+        s.thickness_tlambda = hs.signals.Signal2D(np.arange(20, dtype=float).reshape(4, 5) + 1)
+        rois.add(s, "R", 1, 0, 3, 1)
+        ms = EELSSession("roi")
+        ms.add_model("roi").model = _FakeModel(Mo=5 * np.ones((2, 3)), N=np.ones((2, 3)))
+        rois.store_map(s, "R", "MoN", ms, (1, 0, 4, 2), record=False)
+        res = ratios.compute(s, _recipe(roi="R"))
+        np.testing.assert_allclose(res["_arrays"]["t"], [[2, 3, 4], [7, 8, 9]])
+
+    def test_panel_button_and_dialog(self):
+        from eels_app.ui.ratio_panel import RatioPanel
+        from eels_app.ui.ratio_thickness_dialog import RatioThicknessDialog
+        s = _session(N=np.tile(np.linspace(2, 6, 5), (4, 1)))
+        p = RatioPanel(lambda: s, _run_sync, lambda m: None)
+        p.refresh()
+        p.model_combo.setCurrentText("MoN")
+        p.compute()
+        self.assertFalse(p.btn_thick.isEnabled())        # noch keine Dicke
+        self.assertIn("nicht vorhanden", p.lbl_info.text())
+        s.thickness_tlambda = hs.signals.Signal2D(np.tile(np.linspace(0.5, 0.9, 5), (4, 1)))
+        p.compute()
+        self.assertTrue(p.btn_thick.isEnabled())
+        self.assertIn("Korrelation mit der Dicke", p.lbl_info.text())
+        p._open_thickness()
+        self.assertIsInstance(p._thick_dialog, RatioThicknessDialog)
+        self.assertEqual(p._thick_dialog.combo.count(), 1)   # nur 1×1 auswertbar
+        # festgehaltener Eintrag: Dialog rechnet das Rezept neu
+        p._hold()
+        p.table.selectRow(0)
+        self.assertIsNone(p._arrays)
+        p._open_thickness()
+        self.assertIsNotNone(p._thick_dialog.arrays["t"])
+        p._thick_dialog.close()
+
+
 if __name__ == "__main__":
     unittest.main()

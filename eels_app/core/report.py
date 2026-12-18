@@ -372,6 +372,17 @@ def ratio_section(session) -> List[Dict[str, Any]]:
                 for s in st.get("scales") or []
                 if s.get("homogeneity") is not None} or None,
             "scale_verdict": _ratios.scale_verdict(st.get("scales") or []) or None,
+            "thickness_map": (st.get("thickness") or {}).get("label"),
+            "thickness_r_by_binning": {
+                f"{s['bin']}x{s['bin']}": s.get("r")
+                for s in (st.get("thickness") or {}).get("scales") or []
+                if not s.get("too_few")} or None,
+            "spread_to_noise_after_thickness_trend": {
+                f"{s['bin']}x{s['bin']}": s.get("homogeneity_detrended")
+                for s in (st.get("thickness") or {}).get("scales") or []
+                if s.get("homogeneity_detrended") is not None} or None,
+            "thickness_verdict": _ratios.thickness_verdict(st.get("thickness") or {})
+            or None,
             "pixels": st.get("n"), "held": e.get("held")})
     return out
 
@@ -585,12 +596,14 @@ def report_markdown(rep: Dict[str, Any]) -> str:
         L += ["## Verhältniskarten (Zähler und Nenner aus einem Modell)", "",
               "| Name | Quelle | Modell | Verhältnis | ΣZ/ΣN | Median | "
               "Streuung Pixel | Pixelrauschen | Streuung/Rauschen | "
-              "je Binning | Normierung |",
-              "|---|---|---|---|---|---|---|---|---|---|---|"]
+              "je Binning | r mit Dicke | ohne Dickentrend | Normierung |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
 
         def _g(v, fmt):
             v = _num(v)
             return fmt.format(v) if v is not None else "–"
+
+        verdicts: list = []
 
         for x in rat:
             L.append(f"| {x.get('label')} | {x.get('source')} | {x.get('model')} | "
@@ -602,12 +615,26 @@ def report_markdown(rep: Dict[str, Any]) -> str:
                      + (" · ".join(f"{k.replace('x', '×')} {v:.2f}" for k, v in
                                    (x.get("spread_to_noise_by_binning") or {}).items())
                         or "–")
+                     + " | " + (" · ".join(f"{k.replace('x', '×')} {v:+.2f}" for k, v in
+                                           (x.get("thickness_r_by_binning") or {}).items())
+                                or "–")
+                     + " | " + (" · ".join(
+                         f"{k.replace('x', '×')} {v:.2f}" for k, v in
+                         (x.get("spread_to_noise_after_thickness_trend") or {}).items())
+                         or "–")
                      + f" | {x.get('normalization_text')} |")
+            if x.get("thickness_verdict"):
+                verdicts.append(f"- {x.get('label')}: {x['thickness_verdict']}")
         L += ["", "Streuung/Rauschen ≈ 1: homogen im Rahmen des Pixelrauschens "
               "(Rauschen aus Differenzen benachbarter Pixel); deutlich > 1: "
               "räumliche Variation. „je Binning“: dieselbe Kennzahl nach "
               "Summieren der Intensitäten in b×b-Blöcken - steigt sie mit b, "
-              "ist die Struktur größer als ein Pixel.", ""]
+              "ist die Struktur größer als ein Pixel. „r mit Dicke“: Pearson-r "
+              "mit der Dickenkarte auf denselben Blöcken; „ohne Dickentrend“: "
+              "Streuung/Rauschen nach Abzug eines robusten linearen Dicken-"
+              "trends.", ""]
+        if verdicts:
+            L += ["**Dicken-Korrelation:**", ""] + verdicts + [""]
 
     roi = rep.get("roi_fits") or []
     if roi:
@@ -844,6 +871,12 @@ def methods_text(rep: Dict[str, Any]) -> str:
             r += (", repeated after summing the intensities in non-overlapping "
                   f"b×b blocks (b = {', '.join(str(b) for b in bins)}) to probe "
                   "the length scale of any variation")
+        tmaps = sorted({x.get("thickness_map") for x in rat
+                        if x.get("thickness_r_by_binning") and x.get("thickness_map")})
+        if tmaps:
+            r += (f"; the correlation with the thickness map ({', '.join(tmaps)}) "
+                  "was evaluated on the same blocks (Pearson r), and the homogeneity measure was "
+                  "recomputed after subtracting a robust linear thickness trend")
         r += "."
         ext = [x for x in rat if x.get("normalization") == "factor"
                and _num(x.get("normalization_value"))]

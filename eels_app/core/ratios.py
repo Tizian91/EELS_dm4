@@ -375,10 +375,248 @@ def scales_text(rows: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def thickness_short(th, key: str = "r") -> str:
+    """Kompakt: '1×1 +0.12 · 2×2 +0.30 ...' fuer ``key`` der Dicken-Stufen."""
+    out = []
+    for r in (th or {}).get("scales") or []:
+        v = r.get(key)
+        if r.get("too_few") or v is None:
+            continue
+        out.append(f"{r['bin']}×{r['bin']} " + (f"{v:+.2f}" if key == "r" else f"{v:.2f}"))
+    return " · ".join(out)
+
+
 def scales_short(rows: List[Dict[str, Any]]) -> str:
     """Kompakt fuer Tabellen: '1×1 1.1 · 2×2 1.4 · ...'."""
     return " · ".join(f"{r['bin']}×{r['bin']} {r['homogeneity']:.2f}"
                       for r in rows or [] if r.get("homogeneity") is not None)
+
+
+# ----------------------------------------------------------------------
+# Korrelation mit der Dickenkarte (gleiche Bloecke wie scale_analysis)
+# ----------------------------------------------------------------------
+# Signifikanz-/Staerke-Grenzen fuer das Kurzurteil.
+THICK_P_MAX = 0.01
+THICK_R2_MIN = 0.25
+
+
+def binned_pair(Z, N, valid, t, k_ratio: float = 1.0, b: int = 1):
+    """``(r_b, t_b)`` je b x b-Block: Verhaeltnis aus SUMMEN der Intensitaeten,
+    Dicke gemittelt; nur Bloecke, in denen ALLE Pixel gueltig sind (Verhaelt-
+    nis gueltig UND Dicke endlich > 0). Ungueltig = NaN."""
+    Z = np.asarray(Z, dtype=float)
+    N = np.asarray(N, dtype=float)
+    t = np.asarray(t, dtype=float)
+    with np.errstate(invalid="ignore"):
+        ok = np.asarray(valid, dtype=bool) & np.isfinite(t) & (t > 0)
+    b = int(b)
+    if b <= 1:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            r = np.where(ok, k_ratio * Z / np.where(ok, N, 1.0), np.nan)
+        return r, np.where(ok, t, np.nan)
+    full = bin_blocks(ok, b) >= b * b
+    zs = bin_blocks(np.where(ok, Z, 0.0), b)
+    ns = bin_blocks(np.where(ok, N, 0.0), b)
+    ts = bin_blocks(np.where(ok, t, 0.0), b)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.where(full & (ns > 0), k_ratio * zs / ns, np.nan)
+    return r, np.where(np.isfinite(r), ts / (b * b), np.nan)
+
+
+def thickness_trend(r, tb) -> Optional[Dict[str, Any]]:
+    """Pearson-r (+ p), robuster linearer Trend r = a·t + c (Sigma-Clipping,
+    wie die Dicken-Normierung) und das RESIDUUM r − Trend (+ Median, gleiches
+    Niveau). ``delta_rel`` = Aenderung des Verhaeltnisses ueber die Dicken-
+    spanne P5→P95, relativ zum Median. None bei zu wenigen Werten."""
+    from scipy import stats as _st
+    from . import quantification as q
+    r = np.asarray(r, dtype=float)
+    tb = np.asarray(tb, dtype=float)
+    m = np.isfinite(r) & np.isfinite(tb)
+    x, y = tb[m], r[m]
+    if x.size < 3 or np.std(x) == 0 or np.std(y) == 0:
+        return None
+    pr = _st.pearsonr(x, y)
+    fit = q._robust_linear_fit(x, y)
+    if fit is None:
+        return None
+    a, c, _keep = fit
+    med = float(np.median(y))
+    resid = np.where(m, r - (a * tb + c) + med, np.nan)
+    t5, t95 = (float(v) for v in np.percentile(x, [5, 95]))
+    return {"r": float(pr[0]), "p": float(pr[1]), "slope": float(a),
+            "intercept": float(c), "n": int(x.size), "t_p5": t5, "t_p95": t95,
+            "delta_rel": (float(a * (t95 - t5) / med) if med else float("nan")),
+            "residual": resid}
+
+
+def thickness_scale_analysis(Z, N, valid, t, k_ratio: float = 1.0,
+                             bins=BIN_SCALES, pixel=None) -> List[Dict[str, Any]]:
+    """Je Binning-Stufe (dieselben Bloecke fuer Verhaeltnis UND Dicke):
+    ``r``/``p`` mit der Dicke, ``delta_rel`` (Trend ueber die Dickenspanne),
+    Streuung/Rauschen des Verhaeltnisses VOR (``homogeneity``) und NACH Abzug
+    des Dickentrends (``homogeneity_detrended``) sowie die Skalen-Kennzahl der
+    Dicke selbst (``t_cv``, ``t_homogeneity``). Rauschen wie scale_analysis:
+    1x1 aus Nachbarn, Stufe b = Rauschen(1x1)/b."""
+    Z = np.asarray(Z, dtype=float)
+    t = np.asarray(t, dtype=float)
+    if Z.ndim != 2 or t.shape != Z.shape:
+        return []
+    r1, t1 = binned_pair(Z, N, valid, t, k_ratio, 1)
+    noise1 = neighbor_noise_cv(r1)
+    tnoise1 = neighbor_noise_cv(t1)
+    out: List[Dict[str, Any]] = []
+    for b in bins:
+        b = int(b)
+        if b < 1 or b > min(Z.shape):
+            continue
+        r, tb = (r1, t1) if b == 1 else binned_pair(Z, N, valid, t, k_ratio, b)
+        nb = int(np.isfinite(r).sum())
+        row: Dict[str, Any] = {"bin": b, "blocks": nb}
+        if pixel and pixel[0]:
+            row["size"] = float(pixel[0]) * b
+            row["units"] = pixel[1]
+        tr = thickness_trend(r, tb) if nb >= (MIN_BLOCKS if b > 1 else 3) else None
+        if tr is None:
+            row["too_few"] = True
+            out.append(row)
+            continue
+        ref = noise1 / b if np.isfinite(noise1) else float("nan")
+        tref = tnoise1 / b if np.isfinite(tnoise1) else float("nan")
+        fin = np.isfinite(r)
+        pcv = _robust_cv(r[fin])
+        pcv_res = _robust_cv(tr["residual"][fin])
+        t_cv = _robust_cv(tb[np.isfinite(tb)])
+
+        def _q(num, den):
+            return float(num / den) if np.isfinite(den) and den > 0 else None
+
+        row.update({k: tr[k] for k in ("r", "p", "slope", "intercept",
+                                       "delta_rel", "t_p5", "t_p95")})
+        row.update({"r2": tr["r"] ** 2, "pixel_cv": pcv,
+                    "pixel_cv_detrended": pcv_res, "noise_cv": ref,
+                    "homogeneity": _q(pcv, ref),
+                    "homogeneity_detrended": _q(pcv_res, ref),
+                    "t_cv": t_cv, "t_noise_cv": tref,
+                    "t_homogeneity": _q(t_cv, tref)})
+        out.append(row)
+    return out
+
+
+def thickness_blocks(arrays: Dict[str, Any], b: int = 1) -> Optional[Dict[str, Any]]:
+    """Daten fuer Dialog/CSV einer Binning-Stufe aus ``result["_arrays"]``:
+    ``ratio``, ``t``, ``residual`` (2D, NaN = ungueltig), ``deviation``
+    (Abweichung vom Dickentrend in %) und ``trend`` (r, p, slope ...)."""
+    if not arrays or arrays.get("t") is None:
+        return None
+    r, tb = binned_pair(arrays["Z"], arrays["N"], arrays["valid"], arrays["t"],
+                       float(arrays.get("k_ratio") or 1.0), int(b))
+    tr = thickness_trend(r, tb)
+    out = {"bin": int(b), "ratio": r, "t": tb, "trend": tr,
+           "residual": None, "deviation": None,
+           "t_label": arrays.get("t_label") or "t"}
+    if tr is not None:
+        med = float(np.nanmedian(r))
+        out["residual"] = tr["residual"]
+        out["deviation"] = (tr["residual"] / med - 1.0) * 100.0 if med else None
+    return out
+
+
+def write_blocks_csv(arrays: Dict[str, Any], b: int, path: str,
+                     label: str = "Z/N") -> int:
+    """Bloecke einer Binning-Stufe als CSV (Semikolon, deutsches Komma):
+    Spalte, Zeile, Verhaeltnis, Dicke, Rest nach Dickentrend, Abweichung %."""
+    import csv
+    d = thickness_blocks(arrays, b)
+    if d is None:
+        raise ValueError("Keine Dickenkarte.")
+    n = 0
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow([f"# {label}, Binning {b}×{b}, Dicke {d['t_label']}"])
+        w.writerow(["Spalte (Block)", "Zeile (Block)", label, d["t_label"],
+                    f"{label} ohne Dickentrend", "Abweichung vom Trend (%)"])
+        res = d["residual"] if d["residual"] is not None else np.full_like(d["ratio"], np.nan)
+        dev = d["deviation"] if d["deviation"] is not None else np.full_like(d["ratio"], np.nan)
+        for (iy, ix), v in np.ndenumerate(d["ratio"]):
+            if not np.isfinite(v):
+                continue
+            w.writerow([ix, iy, _fmt(v), _fmt(d["t"][iy, ix]), _fmt(res[iy, ix]),
+                        _fmt(dev[iy, ix])])
+            n += 1
+    return n
+
+
+def _thickness_checksum(t) -> Optional[str]:
+    import hashlib
+    if t is None:
+        return None
+    a = np.nan_to_num(np.asarray(t, dtype=np.float32))
+    return hashlib.sha1(a.tobytes()).hexdigest()[:16]
+
+
+def thickness_map(session: EELSSession, roi: Optional[str], loc=None):
+    """Dickenkarte passend zur Verhaeltniskarte: ``(Array, Label)`` oder None
+    (ganze Karte bzw. auf den ROI-Ausschnitt zugeschnitten)."""
+    from . import quantification as q
+    if roi and not (loc and len(loc) == 4):
+        return None
+    return q.thickness_reference(session, loc=loc if roi else None)
+
+
+def _p_text(p) -> str:
+    if p is None or not np.isfinite(p):
+        return "–"
+    return "p < 0.001" if p < 0.001 else f"p = {p:.3f}"
+
+
+def thickness_text(th: Dict[str, Any]) -> str:
+    """Zeilen je Binning: Korrelation, Trend, Streuung/Rauschen vorher → nachher."""
+    lines = []
+    lab = th.get("label") or "t"
+    for r in th.get("scales") or []:
+        name = _scale_name(r)
+        if r.get("too_few"):
+            lines.append(f"{name}: zu wenige vollständige Blöcke ({r.get('blocks')})")
+            continue
+        h, hd = r.get("homogeneity"), r.get("homogeneity_detrended")
+        th_ = r.get("t_homogeneity")
+        lines.append(
+            f"{name}: r = {r['r']:+.2f} ({_p_text(r.get('p'))}, {r['blocks']} "
+            f"{'Pixel' if r['bin'] == 1 else 'Blöcke'}) · Trend über {lab}-Spanne "
+            f"{r['delta_rel']:+.1%} · Streuung/Rauschen "
+            + (f"{h:.2f} → {hd:.2f} ohne Dickentrend" if h is not None and hd is not None
+               else "–")
+            + f" · {lab}: Streuung {_pct(r.get('t_cv'))}"
+            + (f", Streuung/Rauschen {th_:.2f}" if th_ is not None else ""))
+    return "\n".join(lines)
+
+
+def thickness_verdict(th: Dict[str, Any]) -> str:
+    """Kurzurteil auf der groessten auswertbaren Binning-Stufe."""
+    ok = [r for r in (th or {}).get("scales") or [] if not r.get("too_few")]
+    if not ok:
+        return ""
+    r = ok[-1]
+    name = _scale_name(r)
+    sig = (r.get("p") is not None and r["p"] < THICK_P_MAX
+           and r.get("r2", 0) >= THICK_R2_MIN)
+    h, hd = r.get("homogeneity"), r.get("homogeneity_detrended")
+    if sig:
+        share = "überwiegend" if r["r2"] >= 0.75 else "teilweise"
+        txt = (f"dickenabhängig bei {name}: r = {r['r']:+.2f}, die Dicke erklärt "
+               f"{share} ({r['r2']:.0%}) die Streuung, Trend {r['delta_rel']:+.1%} "
+               "über die Dickenspanne")
+        if hd is not None and hd <= HOMOGENEOUS_MAX:
+            return txt + " - nach Abzug des Dickentrends homogen im Rahmen des Rauschens"
+        if hd is not None:
+            return txt + (f" - nach Abzug bleibt Variation über dem Rauschen "
+                          f"(Streuung/Rauschen {h:.2f} → {hd:.2f})")
+        return txt
+    if h is not None and h > HOMOGENEOUS_MAX:
+        return (f"keine wesentliche Dickenabhängigkeit bei {name} (r = {r['r']:+.2f})"
+                f" - die Variation (Streuung/Rauschen {h:.2f}) kommt nicht von der Dicke")
+    return f"keine wesentliche Dickenabhängigkeit bei {name} (r = {r['r']:+.2f})"
 
 
 def _pct(v) -> str:
@@ -518,6 +756,17 @@ def compute(session: EELSSession, recipe: Dict[str, Any]) -> Dict[str, Any]:
     st["sum_ratio"] = arr["sum_ratio"]
     st["scales"] = scale_analysis(Z, N, arr["valid"], k_ratio,
                                   pixel=_pixel_size(tpl))
+    tinfo = thickness_map(session, roi, loc)
+    t_arr, t_label = (tinfo if tinfo is not None else (None, None))
+    if t_arr is not None and np.shape(t_arr) != Z.shape:
+        warnings.append(f"Dickenkarte {np.shape(t_arr)} passt nicht zur Karte "
+                        f"{Z.shape} - keine Dicken-Korrelation.")
+        t_arr = None
+    if t_arr is not None:
+        st["thickness"] = {
+            "label": t_label, "checksum": _thickness_checksum(t_arr),
+            "scales": thickness_scale_analysis(Z, N, arr["valid"], t_arr, k_ratio,
+                                               pixel=_pixel_size(tpl))}
     lab = ratio_label(recipe)
     rsig = tpl.deepcopy()
     rsig.data = arr["ratio"]
@@ -538,7 +787,11 @@ def compute(session: EELSSession, recipe: Dict[str, Any]) -> Dict[str, Any]:
             "stats": st, "sum_ratio": arr["sum_ratio"], "loc": loc,
             "mask": arr["valid"], "stamps": {model: combos.stamp(session, roi, model, v=v)},
             "basis": basis, "k_ratio": k_ratio, "warnings": warnings,
-            "n_kept": arr["n_kept"], "n_below": arr["n_below"]}
+            "n_kept": arr["n_kept"], "n_below": arr["n_below"],
+            # Rohdaten fuer den Dicken-Dialog (nicht gespeichert)
+            "_arrays": {"Z": Z, "N": N, "valid": arr["valid"], "t": t_arr,
+                        "t_label": t_label, "k_ratio": k_ratio,
+                        "pixel": _pixel_size(tpl)}}
 
 
 # ----------------------------------------------------------------------
@@ -662,6 +915,15 @@ def hold(session: EELSSession, recipe: Dict[str, Any],
         k_ratio=(e["k_ratio"] if r.get("use_k") else None),
         denominator_threshold_frac=r.get("min_den_frac"),
         smoothing_window=(r.get("smooth") if int(r.get("smooth") or 1) > 1 else None),
+        thickness_map=((st.get("thickness") or {}).get("label")),
+        thickness_r_by_binning={
+            f"{x['bin']}x{x['bin']}": _round(x.get("r"), 3)
+            for x in (st.get("thickness") or {}).get("scales") or []
+            if not x.get("too_few")} or None,
+        spread_to_noise_after_thickness_trend={
+            f"{x['bin']}x{x['bin']}": _round(x.get("homogeneity_detrended"), 3)
+            for x in (st.get("thickness") or {}).get("scales") or []
+            if x.get("homogeneity_detrended") is not None} or None,
         normalization=r.get("norm"),
         normalization_value=e["norm_value"],
         normalization_source=(source_label(fs) if fs else
@@ -712,7 +974,21 @@ def maps_of(e: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def status(session: EELSSession, e: Dict[str, Any]):
-    return combos.status(session, e)
+    """Wie :func:`combos.status`, zusaetzlich: Dickenkarte seit dem Fest-
+    halten geaendert (neu bestimmt) -> veraltet."""
+    code, reasons = combos.status(session, e)
+    old = ((e.get("stats") or {}).get("thickness") or {}).get("checksum")
+    if old and code in ("ok", None):
+        r = e.get("recipe") or {}
+        try:
+            tinfo = thickness_map(session, r.get("roi"), e.get("loc"))
+        except Exception:  # noqa: BLE001
+            tinfo = None
+        now = _thickness_checksum(tinfo[0]) if tinfo is not None else None
+        if now != old:
+            return "stale", list(reasons) + [
+                "Dickenkarte geändert" if now else "Dickenkarte fehlt"]
+    return code, reasons
 
 
 def rename_roi(session: EELSSession, old: str, new: str) -> None:
@@ -818,7 +1094,8 @@ def write_csv(session: EELSSession, items: List[Dict[str, Any]], path: str) -> i
     head = ["Name", "Quelle", "Modell", "Verhältnis", "Σ-Verhältnis", "Median",
             "Mittel", "Std", "Streuung Pixel (rel.)", "Pixelrauschen (rel.)",
             "Streuung/Rauschen", "Streuung/Rauschen je Binning", "Fit-σ (rel.)",
-            "Pixel", "unter Schwelle", "Normierung", "Normierfaktor",
+            "Dickenkarte", "r mit Dicke je Binning",
+            "Streuung/Rauschen ohne Dickentrend je Binning", "Pixel", "unter Schwelle", "Normierung", "Normierfaktor",
             "k angewandt", "Glätten", "Nenner-Schwelle", "Herkunft", "Status",
             "Festgehalten"]
     n = 0
@@ -838,6 +1115,10 @@ def write_csv(session: EELSSession, items: List[Dict[str, Any]], path: str) -> i
                         _fmt(st.get("homogeneity")),
                         scales_short(st.get("scales")).replace(".", ","),
                         _fmt(st.get("expected_cv")),
+                        (st.get("thickness") or {}).get("label") or "",
+                        thickness_short(st.get("thickness"), "r").replace(".", ","),
+                        thickness_short(st.get("thickness"),
+                                        "homogeneity_detrended").replace(".", ","),
                         st.get("n", ""),
                         e.get("n_below", ""), norm_text(r, e.get("norm_value")),
                         _fmt(e.get("norm_value")),

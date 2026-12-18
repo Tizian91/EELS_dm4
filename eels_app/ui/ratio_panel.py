@@ -77,6 +77,16 @@ def stats_text(st: dict, recipe: dict, norm_value=None) -> str:
         verdict = rmod.scale_verdict(sc)
         if verdict:
             lines.append("→ " + verdict)
+    th = st.get("thickness")
+    if th and th.get("scales"):
+        lines.append(f"Korrelation mit der Dicke ({th.get('label')}), gleiche Blöcke:")
+        lines += ["  " + ln for ln in rmod.thickness_text(th).splitlines()]
+        verdict = rmod.thickness_verdict(th)
+        if verdict:
+            lines.append("→ " + verdict)
+    elif "thickness" not in st:
+        lines.append("Dicken-Korrelation: nicht vorhanden (keine Dickenkarte - "
+                     "Vorverarbeitung → Dicke - oder vor dieser Funktion festgehalten).")
     return "\n".join(lines)
 
 
@@ -98,6 +108,8 @@ class RatioPanel(QWidget):
         self.is_busy = is_busy or (lambda: False)
         self._preview = None          # (recipe, result)
         self._shown = None            # {"recipe", "loc", "entry_id"}
+        self._arrays = None           # Rohdaten der Vorschau (Dicken-Dialog)
+        self._thick_dialog = None
         self._filling = False
         self._dirty = True
         self.open_exclusion = None    # vom Hauptfenster (via Reiter) gesetzt
@@ -239,6 +251,14 @@ class RatioPanel(QWidget):
         row.addWidget(self.btn_compute)
         row.addWidget(self.btn_hold)
         v.addLayout(row)
+        self.btn_thick = QPushButton("Gegen Dicke: Karten && Streudiagramm …")
+        self.btn_thick.setToolTip(
+            "Verhältnis, Dickenkarte, Abweichung vom Dickentrend und Streu-"
+            "diagramm Verhältnis gegen Dicke - je Binning-Stufe (dieselben "
+            "Blöcke wie die Homogenitäts-Kennzahl).")
+        self.btn_thick.setEnabled(False)
+        self.btn_thick.clicked.connect(self._open_thickness)
+        v.addWidget(self.btn_thick)
         self.lbl_info = QLabel("")
         self.lbl_info.setWordWrap(True)
         self.lbl_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -336,6 +356,8 @@ class RatioPanel(QWidget):
     def reset(self) -> None:
         self._preview = None
         self._shown = None
+        self._arrays = None
+        self.btn_thick.setEnabled(False)
         self.btn_hold.setEnabled(False)
         self.lbl_info.setText("")
         self.panel.clear()
@@ -583,6 +605,7 @@ class RatioPanel(QWidget):
 
     def _show_preview(self, recipe: dict, res: dict) -> None:
         self._preview = (recipe, res)
+        self._arrays = res.get("_arrays")
         self._shown = {"recipe": recipe, "loc": res.get("loc"), "entry_id": None,
                        "stats": res["stats"], "norm_value": res.get("norm_value")}
         self.table.blockSignals(True)
@@ -599,6 +622,7 @@ class RatioPanel(QWidget):
             txt += f"\nHinweis: {w}"
         self.lbl_info.setText(txt)
         self.btn_hold.setEnabled(True)
+        self._update_thick_button()
         self.log(f"Verhältniskarte {rmod.ratio_label(recipe)} ({src}, "
                  f"{recipe['model']}): Σ = {_f(res['sum_ratio'])}, "
                  f"{rmod.homogeneity_text(res['stats'])}.")
@@ -696,7 +720,9 @@ class RatioPanel(QWidget):
         if maps:
             self._shown = {"recipe": r, "loc": e.get("loc"), "entry_id": e.get("id"),
                            "stats": e.get("stats"), "norm_value": e.get("norm_value")}
+            self._arrays = None
             self.panel.set_maps(maps, self._kind_label(r, e.get("norm_value")))
+        self._update_thick_button()
         code, reasons = ((None, []) if self.is_busy()
                          else rmod.status(self.session, e))
         txt = [f"{e.get('label')} — {rmod.STATUS_TEXT.get(code, '')}"
@@ -801,6 +827,40 @@ class RatioPanel(QWidget):
                 "nenner_schwelle": f"{float(r.get('min_den_frac') or 0):.0%} des Medians",
                 "glaetten": str(r.get("smooth", 1)),
                 "k_faktoren": "ja" if r.get("use_k") else "nein"}
+
+    def _update_thick_button(self) -> None:
+        st = (self._shown or {}).get("stats") or {}
+        self.btn_thick.setEnabled(bool((st.get("thickness") or {}).get("scales")))
+
+    def _open_thickness(self) -> None:
+        """Dialog Verhaeltnis gegen Dicke; fuer festgehaltene Eintraege wird
+        das Rezept dafuer neu gerechnet (Rohintensitaeten nicht gespeichert)."""
+        sh = self._shown or {}
+        recipe = sh.get("recipe") or {}
+        if self._arrays is not None and self._arrays.get("t") is not None:
+            self._show_thickness_dialog(self._arrays, recipe)
+            return
+        if not recipe or self.is_busy():
+            return
+
+        def done(res):
+            arrays = res.get("_arrays")
+            if arrays is None or arrays.get("t") is None:
+                self._warn("Keine Dickenkarte für diese Datenquelle.")
+                return
+            self._show_thickness_dialog(arrays, recipe)
+
+        self._run(dict(recipe), done)
+
+    def _show_thickness_dialog(self, arrays: dict, recipe: dict) -> None:
+        from .ratio_thickness_dialog import RatioThicknessDialog
+        src = combos.source_text(recipe.get("roi"), (self._shown or {}).get("loc"))
+        if self._thick_dialog is not None:
+            self._thick_dialog.close()
+        self._thick_dialog = RatioThicknessDialog(
+            arrays, rmod.ratio_label(recipe), f"{src}, {recipe.get('model')}",
+            log=self.log, parent=self)
+        self._thick_dialog.show()
 
     def _open_exclusion(self) -> None:
         if self.open_exclusion is not None:

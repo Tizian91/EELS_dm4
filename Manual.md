@@ -1471,6 +1471,50 @@ Mittelung, aber die Pixel bleiben erhalten und werden voneinander abhängig).
 Für die Darstellung eignet sich Glätten, für Statistik das Binnen — deshalb
 rechnet die Kennzahl immer auf ungeglätteten bzw. gebinnten Daten.
 
+### Korrelation mit der Dickenkarte
+
+Variation im Verhältnis kann von der **Probendicke** kommen (Mehrfachstreuung,
+Untergrund-Form, Kanten-Überlapp wirken dickenabhängig). Liegt eine Dickenkarte
+vor (Vorverarbeitung: t in nm, sonst t/λ; im ROI-Modus auf den ROI-Ausschnitt
+zugeschnitten), prüft das Programm automatisch auf **denselben Blöcken** wie die
+Skalen-Analyse (1×1, 2×2, 4×4, 8×8):
+
+- **r mit der Dicke** (Pearson, mit p-Wert) — Verhältnis je Block aus den
+  summierten Intensitäten, Dicke je Block gemittelt; nur Blöcke, in denen alle
+  Pixel gültig sind und eine Dicke > 0 haben.
+- **Trend**: robuste Gerade Verhältnis = a·t + c (Sigma-Clipping); angegeben
+  als Änderung des Verhältnisses über die Dickenspanne P5 → P95, relativ zum
+  Median.
+- **Streuung/Rauschen nach Abzug des Dickentrends** — wie viel der Variation
+  übrig bleibt, wenn die Dicke herausgerechnet ist.
+- Die Streuung der **Dicke selbst** je Stufe (zeigt, ob überhaupt genug
+  Dickenvariation für eine Aussage vorhanden ist).
+
+**Lesart** (Kurzurteil auf der größten auswertbaren Stufe): Ist die Korrelation
+signifikant (p < 0,01) **und** erklärt sie einen nennenswerten Teil der Streuung
+(r² ≥ 0,25), ist die Variation „teilweise“ bzw. bei r² ≥ 0,75 „überwiegend“
+dickenbedingt. Sinkt Streuung/Rauschen nach dem Abzug auf ≲ 1,3, ist die Karte
+**nach Abzug des Dickentrends homogen im Rahmen des Rauschens** — die sichtbare
+Struktur ist dann ein Dicken-, kein Zusammensetzungseffekt (oder beide hängen
+räumlich zusammen; Korrelation ist kein Beweis der Ursache). Bleibt der Wert
+hoch, gibt es Variation, die nicht von der Dicke kommt.
+
+**„Gegen Dicke: Karten & Streudiagramm …“** öffnet für die Vorschau oder einen
+festgehaltenen Eintrag einen Dialog mit Binning-Auswahl: Verhältniskarte,
+Dickenkarte, **Abweichung vom Dickentrend** (in %) und Streudiagramm mit
+robustem Trend. Bleibt in der Abweichungskarte Struktur, kommt sie nicht von der
+Dicke. „Blöcke als CSV …“ exportiert die Blöcke der gewählten Stufe (Spalte,
+Zeile, Verhältnis, Dicke, Rest, Abweichung).
+
+Beim Festhalten werden r je Binning, Streuung/Rauschen ohne Dickentrend und
+eine Prüfsumme der Dickenkarte gespeichert; wird die Dickenkarte später neu
+berechnet, gilt der Eintrag als **veraltet**. Die Werte stehen auch in der CSV
+und in der Auswertungs-Zusammenfassung.
+
+> Die Dicken-Korrelation erklärt Variation, sie korrigiert die Karte nicht. Für
+> eine dickennormierte **Anzeige** von Intensitätskarten siehe die
+> Dicken-Normierung im Karten-Panel.
+
 ### Zwei Proben vergleichen (z. B. Ausgangs- und Zielzustand)
 
 1. In der **Referenz-Session** (Zielzustand) das Verhältnis berechnen,

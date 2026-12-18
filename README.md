@@ -213,6 +213,9 @@ ROI-Reiter):
   Pixelrauschen aus Nachbardifferenzen (≈ 1 → homogen im Rahmen des Rauschens),
   zusätzlich **je Binning** (2×2, 4×4, 8×8) → ab welcher Längenskala Variation
   auftritt
+- **Korrelation mit der Dickenkarte** auf denselben Blöcken (r, robuster Trend,
+  Streuung/Rauschen nach Abzug des Dickentrends) + Dialog mit Karten,
+  Abweichung vom Trend und Streudiagramm, CSV der Blöcke
 - **Normierung** auf den eigenen Wert oder einen **Referenzwert**, auch direkt
   aus dem Session-Ordner einer **anderen Probe** (mit Herkunft im Protokoll)
 - **Festhalten** mit Status (aktuell/veraltet), CSV, Abschnitt in der
