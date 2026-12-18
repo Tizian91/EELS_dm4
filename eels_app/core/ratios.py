@@ -423,11 +423,13 @@ def binned_pair(Z, N, valid, t, k_ratio: float = 1.0, b: int = 1):
     return r, np.where(np.isfinite(r), ts / (b * b), np.nan)
 
 
-def thickness_trend(r, tb) -> Optional[Dict[str, Any]]:
+def thickness_trend(r, tb, base: Optional[float] = None) -> Optional[Dict[str, Any]]:
     """Pearson-r (+ p), robuster linearer Trend r = a·t + c (Sigma-Clipping,
     wie die Dicken-Normierung) und das RESIDUUM r − Trend (+ Median, gleiches
     Niveau). ``delta_rel`` = Aenderung des Verhaeltnisses ueber die Dicken-
-    spanne P5→P95, relativ zum Median. None bei zu wenigen Werten."""
+    spanne P5→P95, relativ zu ``base`` (Bezugswert in den Einheiten von r,
+    z. B. der Referenzwert der Normierung; None = Median). None bei zu
+    wenigen Werten."""
     from scipy import stats as _st
     from . import quantification as q
     r = np.asarray(r, dtype=float)
@@ -442,22 +444,27 @@ def thickness_trend(r, tb) -> Optional[Dict[str, Any]]:
         return None
     a, c, _keep = fit
     med = float(np.median(y))
+    ref = float(base) if base else med
     resid = np.where(m, r - (a * tb + c) + med, np.nan)
     t5, t95 = (float(v) for v in np.percentile(x, [5, 95]))
     return {"r": float(pr[0]), "p": float(pr[1]), "slope": float(a),
             "intercept": float(c), "n": int(x.size), "t_p5": t5, "t_p95": t95,
-            "delta_rel": (float(a * (t95 - t5) / med) if med else float("nan")),
+            "median": med, "base": ref,
+            "delta_rel": (float(a * (t95 - t5) / ref) if ref else float("nan")),
             "residual": resid}
 
 
 def thickness_scale_analysis(Z, N, valid, t, k_ratio: float = 1.0,
-                             bins=BIN_SCALES, pixel=None) -> List[Dict[str, Any]]:
+                             bins=BIN_SCALES, pixel=None,
+                             norm: Optional[float] = None) -> List[Dict[str, Any]]:
     """Je Binning-Stufe (dieselben Bloecke fuer Verhaeltnis UND Dicke):
     ``r``/``p`` mit der Dicke, ``delta_rel`` (Trend ueber die Dickenspanne),
     Streuung/Rauschen des Verhaeltnisses VOR (``homogeneity``) und NACH Abzug
     des Dickentrends (``homogeneity_detrended``) sowie die Skalen-Kennzahl der
     Dicke selbst (``t_cv``, ``t_homogeneity``). Rauschen wie scale_analysis:
-    1x1 aus Nachbarn, Stufe b = Rauschen(1x1)/b."""
+    1x1 aus Nachbarn, Stufe b = Rauschen(1x1)/b. ``norm`` = Bezugswert fuer
+    ``delta_rel`` (Referenzwert der Normierung, None = Median je Stufe); r und
+    Streuung/Rauschen sind davon unabhaengig."""
     Z = np.asarray(Z, dtype=float)
     t = np.asarray(t, dtype=float)
     if Z.ndim != 2 or t.shape != Z.shape:
@@ -476,7 +483,8 @@ def thickness_scale_analysis(Z, N, valid, t, k_ratio: float = 1.0,
         if pixel and pixel[0]:
             row["size"] = float(pixel[0]) * b
             row["units"] = pixel[1]
-        tr = thickness_trend(r, tb) if nb >= (MIN_BLOCKS if b > 1 else 3) else None
+        tr = (thickness_trend(r, tb, base=norm)
+              if nb >= (MIN_BLOCKS if b > 1 else 3) else None)
         if tr is None:
             row["too_few"] = True
             out.append(row)
@@ -506,20 +514,31 @@ def thickness_scale_analysis(Z, N, valid, t, k_ratio: float = 1.0,
 def thickness_blocks(arrays: Dict[str, Any], b: int = 1) -> Optional[Dict[str, Any]]:
     """Daten fuer Dialog/CSV einer Binning-Stufe aus ``result["_arrays"]``:
     ``ratio``, ``t``, ``residual`` (2D, NaN = ungueltig), ``deviation``
-    (Abweichung vom Dickentrend in %) und ``trend`` (r, p, slope ...)."""
+    (Abweichung vom Dickentrend in % des Bezugswerts) und ``trend`` (r, p,
+    slope ...). Ist ``arrays["norm"]`` gesetzt (Normierung der Karte), sind
+    ``ratio``/``residual``/``trend`` NORMIERT (r / norm) und der Bezugswert
+    ist 1 (= der Referenzwert), sonst der Median."""
     if not arrays or arrays.get("t") is None:
         return None
     r, tb = binned_pair(arrays["Z"], arrays["N"], arrays["valid"], arrays["t"],
                        float(arrays.get("k_ratio") or 1.0), int(b))
-    tr = thickness_trend(r, tb)
+    norm = arrays.get("norm")
+    if norm:
+        r = r / float(norm)
+    tr = thickness_trend(r, tb, base=1.0 if norm else None)
     out = {"bin": int(b), "ratio": r, "t": tb, "trend": tr,
-           "residual": None, "deviation": None,
+           "residual": None, "deviation": None, "norm": norm,
            "t_label": arrays.get("t_label") or "t"}
-    if tr is not None:
-        med = float(np.nanmedian(r))
+    if tr is not None and tr["base"]:
         out["residual"] = tr["residual"]
-        out["deviation"] = (tr["residual"] / med - 1.0) * 100.0 if med else None
+        out["deviation"] = (tr["residual"] - tr["median"]) / tr["base"] * 100.0
     return out
+
+
+def base_text(norm_mode: Optional[str]) -> str:
+    """Bezugswert der Dicken-Prozentangaben je Normierung (Genitiv)."""
+    return {"factor": "des Referenzwerts",
+            "self": "von ΣZ/ΣN"}.get(norm_mode or "none", "des Medians")
 
 
 def write_blocks_csv(arrays: Dict[str, Any], b: int, path: str,
@@ -533,9 +552,14 @@ def write_blocks_csv(arrays: Dict[str, Any], b: int, path: str,
     n = 0
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
-        w.writerow([f"# {label}, Binning {b}×{b}, Dicke {d['t_label']}"])
-        w.writerow(["Spalte (Block)", "Zeile (Block)", label, d["t_label"],
-                    f"{label} ohne Dickentrend", "Abweichung vom Trend (%)"])
+        norm = d.get("norm")
+        lab = f"{label} / {float(norm):.4g}" if norm else label
+        w.writerow([f"# {label}, Binning {b}×{b}, Dicke {d['t_label']}"
+                    + (f", normiert auf {float(norm):.6g}" if norm else "")])
+        w.writerow(["Spalte (Block)", "Zeile (Block)", lab, d["t_label"],
+                    f"{lab} ohne Dickentrend",
+                    "Abweichung vom Trend (% " + ("des Referenzwerts)" if norm
+                                                   else "des Medians)")])
         res = d["residual"] if d["residual"] is not None else np.full_like(d["ratio"], np.nan)
         dev = d["deviation"] if d["deviation"] is not None else np.full_like(d["ratio"], np.nan)
         for (iy, ix), v in np.ndenumerate(d["ratio"]):
@@ -574,6 +598,7 @@ def thickness_text(th: Dict[str, Any]) -> str:
     """Zeilen je Binning: Korrelation, Trend, Streuung/Rauschen vorher → nachher."""
     lines = []
     lab = th.get("label") or "t"
+    bt = base_text(th.get("norm_mode"))
     for r in th.get("scales") or []:
         name = _scale_name(r)
         if r.get("too_few"):
@@ -584,7 +609,7 @@ def thickness_text(th: Dict[str, Any]) -> str:
         lines.append(
             f"{name}: r = {r['r']:+.2f} ({_p_text(r.get('p'))}, {r['blocks']} "
             f"{'Pixel' if r['bin'] == 1 else 'Blöcke'}) · Trend über {lab}-Spanne "
-            f"{r['delta_rel']:+.1%} · Streuung/Rauschen "
+            f"{r['delta_rel']:+.1%} {bt} · Streuung/Rauschen "
             + (f"{h:.2f} → {hd:.2f} ohne Dickentrend" if h is not None and hd is not None
                else "–")
             + f" · {lab}: Streuung {_pct(r.get('t_cv'))}"
@@ -606,7 +631,7 @@ def thickness_verdict(th: Dict[str, Any]) -> str:
         share = "überwiegend" if r["r2"] >= 0.75 else "teilweise"
         txt = (f"dickenabhängig bei {name}: r = {r['r']:+.2f}, die Dicke erklärt "
                f"{share} ({r['r2']:.0%}) die Streuung, Trend {r['delta_rel']:+.1%} "
-               "über die Dickenspanne")
+               f"{base_text(th.get('norm_mode'))} über die Dickenspanne")
         if hd is not None and hd <= HOMOGENEOUS_MAX:
             return txt + " - nach Abzug des Dickentrends homogen im Rahmen des Rauschens"
         if hd is not None:
@@ -756,6 +781,9 @@ def compute(session: EELSSession, recipe: Dict[str, Any]) -> Dict[str, Any]:
     st["sum_ratio"] = arr["sum_ratio"]
     st["scales"] = scale_analysis(Z, N, arr["valid"], k_ratio,
                                   pixel=_pixel_size(tpl))
+    nv = norm_value(recipe, arr["sum_ratio"])
+    if (recipe.get("norm") or "none") != "none" and nv is None:
+        raise ValueError("Normierung gewählt, aber kein gültiger Faktor.")
     tinfo = thickness_map(session, roi, loc)
     t_arr, t_label = (tinfo if tinfo is not None else (None, None))
     if t_arr is not None and np.shape(t_arr) != Z.shape:
@@ -765,15 +793,14 @@ def compute(session: EELSSession, recipe: Dict[str, Any]) -> Dict[str, Any]:
     if t_arr is not None:
         st["thickness"] = {
             "label": t_label, "checksum": _thickness_checksum(t_arr),
+            "norm_mode": (recipe.get("norm") or "none") if nv is not None else "none",
+            "norm": nv,
             "scales": thickness_scale_analysis(Z, N, arr["valid"], t_arr, k_ratio,
-                                               pixel=_pixel_size(tpl))}
+                                               pixel=_pixel_size(tpl), norm=nv)}
     lab = ratio_label(recipe)
     rsig = tpl.deepcopy()
     rsig.data = arr["ratio"]
     rsig.metadata.General.title = f"{lab} ({model})"
-    nv = norm_value(recipe, arr["sum_ratio"])
-    if (recipe.get("norm") or "none") != "none" and nv is None:
-        raise ValueError("Normierung gewählt, aber kein gültiger Faktor.")
     nsig = None
     if nv is not None:
         nsig = tpl.deepcopy()
@@ -791,6 +818,7 @@ def compute(session: EELSSession, recipe: Dict[str, Any]) -> Dict[str, Any]:
             # Rohdaten fuer den Dicken-Dialog (nicht gespeichert)
             "_arrays": {"Z": Z, "N": N, "valid": arr["valid"], "t": t_arr,
                         "t_label": t_label, "k_ratio": k_ratio,
+                        "norm": nv, "norm_mode": (recipe.get("norm") or "none"),
                         "pixel": _pixel_size(tpl)}}
 
 

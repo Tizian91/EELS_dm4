@@ -560,6 +560,54 @@ class TestThickness(_Patched):
         self.assertIn("Dicken-Korrelation", md)
         self.assertIn("thickness map (t/λ)", report.methods_text(rep))
 
+    def test_reference_value_is_base(self):
+        """Mit Normierung beziehen sich Trend und Abweichung auf den Referenz-
+        wert statt auf den Median; r und Streuung/Rauschen bleiben gleich."""
+        Z, N, valid, t = self._arrays(True)
+        a0 = {"Z": Z, "N": N, "valid": valid, "t": t, "t_label": "t/λ"}
+        d0 = ratios.thickness_blocks(a0, 4)
+        ref = 0.2                      # Median des Verhaeltnisses ~0.4
+        a1 = dict(a0, norm=ref, norm_mode="factor")
+        d1 = ratios.thickness_blocks(a1, 4)
+        med = d0["trend"]["median"]
+        np.testing.assert_allclose(d1["ratio"], d0["ratio"] / ref)
+        self.assertAlmostEqual(d1["trend"]["r"], d0["trend"]["r"])
+        self.assertAlmostEqual(d1["trend"]["delta_rel"],
+                               d0["trend"]["delta_rel"] * med / ref, places=6)
+        np.testing.assert_allclose(d1["deviation"], d0["deviation"] * med / ref,
+                                   rtol=1e-6, atol=1e-9)
+        rows0 = ratios.thickness_scale_analysis(Z, N, valid, t)
+        rows1 = ratios.thickness_scale_analysis(Z, N, valid, t, norm=ref)
+        self.assertAlmostEqual(rows1[2]["homogeneity_detrended"],
+                               rows0[2]["homogeneity_detrended"])
+        self.assertAlmostEqual(rows1[2]["r"], rows0[2]["r"])
+        # Bezug Referenz (0.2) statt Median (~0.4) -> Trend etwa doppelt so gross
+        self.assertGreater(abs(rows1[2]["delta_rel"]), 1.8 * abs(rows0[2]["delta_rel"]))
+        th = {"label": "t/λ", "norm_mode": "factor", "scales": rows1}
+        self.assertIn("des Referenzwerts", ratios.thickness_text(th))
+        self.assertIn("des Referenzwerts", ratios.thickness_verdict(th))
+        self.assertIn("des Medians", ratios.thickness_text({"scales": rows0}))
+
+    def test_compute_passes_reference(self):
+        s = _session(N=np.tile(np.linspace(2, 6, 5), (4, 1)))
+        s.thickness_tlambda = hs.signals.Signal2D(np.tile(np.linspace(0.5, 0.9, 5), (4, 1)))
+        r0 = ratios.compute(s, _recipe())
+        r1 = ratios.compute(s, dict(_recipe(), norm="factor", factor=0.5))
+        self.assertEqual(r1["_arrays"]["norm"], 0.5)
+        self.assertEqual(r1["stats"]["thickness"]["norm_mode"], "factor")
+        s0 = r0["stats"]["thickness"]["scales"][0]
+        s1 = r1["stats"]["thickness"]["scales"][0]
+        b0 = ratios.thickness_blocks(r0["_arrays"], 1)["trend"]["median"]
+        self.assertAlmostEqual(s1["delta_rel"], s0["delta_rel"] * b0 / 0.5, places=6)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "b.csv")
+        ratios.write_blocks_csv(r1["_arrays"], 1, path, "N/Mo")
+        with open(path, encoding="utf-8-sig") as f:
+            head = f.read(400)
+        self.assertIn("normiert auf 0.5", head)
+        self.assertIn("des Referenzwerts", head)
+
     def test_roi_crops_thickness(self):
         s = _session()
         s.thickness_tlambda = hs.signals.Signal2D(np.arange(20, dtype=float).reshape(4, 5) + 1)

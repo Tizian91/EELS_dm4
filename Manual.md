@@ -1483,8 +1483,11 @@ Skalen-Analyse (1×1, 2×2, 4×4, 8×8):
   summierten Intensitäten, Dicke je Block gemittelt; nur Blöcke, in denen alle
   Pixel gültig sind und eine Dicke > 0 haben.
 - **Trend**: robuste Gerade Verhältnis = a·t + c (Sigma-Clipping); angegeben
-  als Änderung des Verhältnisses über die Dickenspanne P5 → P95, relativ zum
-  Median.
+  als Änderung des Verhältnisses über die Dickenspanne P5 → P95. Bezugswert
+  ist die eingestellte **Normierung**: bei „auf Referenzwert“ der Referenzwert
+  (z. B. ⟨Z/N⟩ der Zielprobe — so sind die Prozente zwischen Proben
+  vergleichbar), bei „auf eigenen Wert“ ΣZ/ΣN, ohne Normierung der Median.
+  r und Streuung/Rauschen hängen davon nicht ab.
 - **Streuung/Rauschen nach Abzug des Dickentrends** — wie viel der Variation
   übrig bleibt, wenn die Dicke herausgerechnet ist.
 - Die Streuung der **Dicke selbst** je Stufe (zeigt, ob überhaupt genug
@@ -1501,8 +1504,9 @@ hoch, gibt es Variation, die nicht von der Dicke kommt.
 
 **„Gegen Dicke: Karten & Streudiagramm …“** öffnet für die Vorschau oder einen
 festgehaltenen Eintrag einen Dialog mit Binning-Auswahl: Verhältniskarte,
-Dickenkarte, **Abweichung vom Dickentrend** (in %) und Streudiagramm mit
-robustem Trend. Bleibt in der Abweichungskarte Struktur, kommt sie nicht von der
+Dickenkarte, **Abweichung vom Dickentrend** (in % des Bezugswerts) und
+Streudiagramm mit robustem Trend; bei aktiver Normierung zeigen Karte und
+Streudiagramm das normierte Verhältnis. Bleibt in der Abweichungskarte Struktur, kommt sie nicht von der
 Dicke. „Blöcke als CSV …“ exportiert die Blöcke der gewählten Stufe (Spalte,
 Zeile, Verhältnis, Dicke, Rest, Abweichung).
 

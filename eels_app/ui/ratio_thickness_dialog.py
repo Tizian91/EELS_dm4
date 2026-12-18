@@ -37,7 +37,10 @@ class RatioThicknessDialog(QDialog):
                  log: Callable[[str], None] = None, parent=None) -> None:
         super().__init__(parent)
         self.arrays = arrays
-        self.label = label
+        self.raw_label = label
+        norm = arrays.get("norm")
+        self.label = f"{label} / {float(norm):.4g}" if norm else label
+        self.base = rmod.base_text(arrays.get("norm_mode") if norm else None)
         self.log = log or (lambda m: None)
         self.setWindowTitle(f"{label} gegen Dicke" + (f" – {title}" if title else ""))
         self.resize(1100, 820)
@@ -88,8 +91,8 @@ class RatioThicknessDialog(QDialog):
         axes = self.figure.subplots(2, 2)
         panels = [(axes[0, 0], d["ratio"], self.label, "viridis", None),
                   (axes[0, 1], d["t"], tl, "magma", None),
-                  (axes[1, 0], d["deviation"], "Abweichung vom Dickentrend (%)",
-                   "coolwarm", "sym")]
+                  (axes[1, 0], d["deviation"],
+                   f"Abweichung vom Dickentrend (% {self.base})", "coolwarm", "sym")]
         for ax, data, title, cmap, mode in panels:
             ax.set_xticks([])
             ax.set_yticks([])
@@ -117,7 +120,8 @@ class RatioThicknessDialog(QDialog):
                     label="robuster Trend")
             ax.legend(fontsize=8, loc="best")
             ax.set_title(f"r = {tr['r']:+.2f} ({rmod._p_text(tr['p'])}), Trend "
-                         f"{tr['delta_rel']:+.1%} über P5–P95 von {tl}", fontsize=9)
+                         f"{tr['delta_rel']:+.1%} {self.base} über P5–P95 von {tl}",
+                         fontsize=9)
         ax.set_xlabel(tl)
         ax.set_ylabel(self.label)
         ax.grid(alpha=0.3)
@@ -128,7 +132,7 @@ class RatioThicknessDialog(QDialog):
                 f"{int(m.sum())} {'Pixel' if self._b() == 1 else 'Blöcke'} · "
                 f"r² = {tr['r'] ** 2:.2f} · Steigung {tr['slope']:.4g} pro {tl} · "
                 f"{tl} P5–P95: {tr['t_p5']:.3g}–{tr['t_p95']:.3g}. Links unten: "
-                "Verhältnis nach Abzug des Dickentrends, relativ zum Median. "
+                f"Verhältnis nach Abzug des Dickentrends, in % {self.base}. "
                 "Bleibt dort Struktur, kommt sie nicht von der Dicke.")
         else:
             self.lbl.setText("Zu wenige gültige Blöcke für einen Trend.")
@@ -140,7 +144,7 @@ class RatioThicknessDialog(QDialog):
             return
         settings.remember_path(path, "export")
         try:
-            n = rmod.write_blocks_csv(self.arrays, self._b(), path, self.label)
+            n = rmod.write_blocks_csv(self.arrays, self._b(), path, self.raw_label)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "CSV", f"Export fehlgeschlagen: {exc}")
             return
