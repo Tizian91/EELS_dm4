@@ -189,9 +189,11 @@ def _render_maps(fig, spec, style) -> None:
     ncols = max(1, int(ncols))
     rows = int(np.ceil(n / ncols))
 
+    own = dict(spec.get("own_scale") or {})
     vmin = vmax = None
-    if shared:
-        allv = np.concatenate([a.ravel() for a in arrays.values()])
+    shared_vals = [a.ravel() for k, a in arrays.items() if k not in own]
+    if shared and shared_vals:
+        allv = np.concatenate(shared_vals)
         vmin, vmax = _scale_limits(allv, clip)
         if zero and vmin is not None:
             vmin = 0.0
@@ -205,7 +207,9 @@ def _render_maps(fig, spec, style) -> None:
     axes, im, ov_im, ov_ax = [], None, None, None
     for i, (name, data) in enumerate(arrays.items(), start=1):
         ax = fig.add_subplot(rows, ncols, i)
-        if force_lo is not None or force_hi is not None:
+        if name in own:
+            lo, hi = _scale_limits(data, clip)
+        elif force_lo is not None or force_hi is not None:
             lo, hi = force_lo, force_hi
         elif shared:
             lo, hi = vmin, vmax
@@ -223,13 +227,20 @@ def _render_maps(fig, spec, style) -> None:
         if _im is not None:
             ov_im, ov_ax = _im, ax
         _draw_boxes(ax, overlay_boxes)
+        if name in own:
+            if not overlay_cbar:
+                cb = fig.colorbar(im, ax=ax, aspect=cbar_aspect, pad=0.04)
+                cb.set_label(own[name], fontsize=style["label_pt"])
+                cb.ax.tick_params(labelsize=style["tick_pt"])
+            continue
         axes.append(ax)
+        shared_im = im
         if not shared and not overlay_cbar:
             cb = fig.colorbar(im, ax=ax, aspect=cbar_aspect, pad=0.04)
             cb.set_label(label, fontsize=style["label_pt"])
             cb.ax.tick_params(labelsize=style["tick_pt"])
-    if shared and im is not None and not overlay_cbar:
-        cb = fig.colorbar(im, ax=axes, aspect=cbar_aspect, pad=0.04)
+    if shared and axes and not overlay_cbar:
+        cb = fig.colorbar(shared_im, ax=axes, aspect=cbar_aspect, pad=0.04)
         cb.set_label(label, fontsize=style["label_pt"])
         cb.ax.tick_params(labelsize=style["tick_pt"])
     if overlay_cbar and ov_im is not None:

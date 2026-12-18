@@ -129,6 +129,13 @@ class RoiTab(QWidget):
             "nicht mitgemittelt) - z. B. als Bezug für ELNES-Vergleiche.")
         btn_whole.clicked.connect(self._add_whole)
         vr.addWidget(btn_whole)
+        btn_thick = QPushButton("Dickenkarte der ROI …")
+        btn_thick.setToolTip(
+            "Dickenkarte (t/λ, ggf. t in nm) nur für das Rechteck der gewählten "
+            "ROI zeigen und exportieren (CSV x, y, Wert / Figuren-Editor) - "
+            "ohne Fit, auch für ROIs ohne Pixelkarte.")
+        btn_thick.clicked.connect(self._show_roi_thickness)
+        vr.addWidget(btn_thick)
         vr.addLayout(self._build_tl_window())
         v.addWidget(g_roi, 1)
 
@@ -454,7 +461,8 @@ class RoiTab(QWidget):
             export_meta_provider=self._export_meta,
             thickness_provider=self._roi_thickness,
             model_provider=self._roi_model_name,
-            exclusion_provider=self._roi_exclusion)
+            exclusion_provider=self._roi_exclusion,
+            extra_maps_provider=self._roi_thickness_maps)
         # Scrollbar: das Panel ist breit; ohne Huelle wuerde seine Mindest-
         # breite (auch unsichtbar) den Navigator zusammendruecken.
         self._panel_scroll = QScrollArea()
@@ -524,6 +532,14 @@ class RoiTab(QWidget):
         if not loc or len(loc) != 4:
             return None
         return qmod.thickness_reference(self.session, loc=loc)
+
+    def _roi_thickness_maps(self) -> dict:
+        """Dickenkarten (t/λ, t [nm]) auf den Ausschnitt der ROI-Karte."""
+        _, loc = self._sel_map()
+        if not loc or len(loc) != 4:
+            return {}
+        return {k: s.data for k, s in
+                roimod.thickness_maps(self.session, loc=loc).items()}
 
     def _roi_exclusion(self, shape):
         """Ausschluss + t/λ-Fenster der ROI, auf die ROI-Karte zugeschnitten."""
@@ -669,6 +685,25 @@ class RoiTab(QWidget):
         self.lbl.setText(self._roi_summary(r))
         self.log(f"ROI „{r['name']}“ gespeichert ({roimod.label(r)}).")
         return r["name"]
+
+    def _show_roi_thickness(self) -> None:
+        if self._current is None:
+            QMessageBox.information(self, "Hinweis", "Bitte zuerst eine ROI wählen.")
+            return
+        if self.is_busy():
+            QMessageBox.information(self, "Hinweis", "Bitte warten, bis die "
+                                    "laufende Berechnung fertig ist.")
+            return
+        from .roi_thickness_dialog import RoiThicknessDialog
+        try:
+            dlg = RoiThicknessDialog(self.session, self._current, self.log, self)
+        except ValueError as exc:
+            QMessageBox.information(self, "Hinweis", str(exc))
+            return
+        if getattr(self, "_thick_dlg", None) is not None:
+            self._thick_dlg.close()
+        self._thick_dlg = dlg
+        dlg.show()
 
     def _rename_roi(self) -> None:
         if self._current is None:

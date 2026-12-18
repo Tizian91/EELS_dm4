@@ -231,6 +231,73 @@ def map_keep_mask(session: EELSSession, roi_name: str, shape, loc):
     return crop if crop.shape == tuple(shape) else None
 
 
+THICKNESS_SOURCES = (("thickness_tlambda", "t/λ"), ("thickness_t", "t [nm]"))
+
+
+def _image_axes(sig):
+    """(x-Achse, y-Achse) einer 2D-Karte (Signal- oder Navigationsachsen,
+    Dickenkarten sind BaseSignal mit 2D-Navigation) oder None."""
+    try:
+        am = sig.axes_manager
+        if len(am.signal_axes) == 2:
+            return tuple(am.signal_axes)
+        if len(am.navigation_axes) == 2 and len(am.signal_axes) == 0:
+            return tuple(am.navigation_axes)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def roi_loc(session: EELSSession, roi_name: str):
+    """``(a, c, b, d)`` des ROI-Rechtecks im vollen SI (Spalten a..b-1,
+    Zeilen c..d-1; „Gesamte Karte“ = ganzes SI) - wie Pixelkarten-``loc``."""
+    r = get(session, roi_name)
+    if r.get("whole"):
+        return _whole_loc(session)
+    x0, y0, x1, y1 = rect(r)
+    return (x0, y0, x1 + 1, y1 + 1)
+
+
+def thickness_maps(session: EELSSession, roi_name: Optional[str] = None,
+                   loc=None) -> Dict[str, Any]:
+    """Dickenkarten (``t/λ`` und ``t [nm]``, soweit bestimmt) zugeschnitten auf
+    ``loc`` bzw. das Rechteck der ROI ``roi_name``: ``{Label: Signal2D}``.
+
+    Die Achsen behalten die Kalibrierung der Vollkarte, der Ursprung liegt
+    wie bei ROI-Pixelkarten (HyperSpy ``inav``) an der Position in der
+    Vollkarte. Leeres Dict, wenn keine Dicke bestimmt ist."""
+    import numpy as np
+    import hyperspy.api as hs
+
+    if loc is None:
+        loc = roi_loc(session, roi_name)
+    if loc is None:
+        return {}
+    a, c, b, d = (int(v) for v in loc)
+    out: Dict[str, Any] = {}
+    for attr, label in THICKNESS_SOURCES:
+        sig = getattr(session, attr, None)
+        if sig is None:
+            continue
+        arr = np.asarray(getattr(sig, "data", sig), dtype=float)
+        if arr.ndim != 2:
+            continue
+        crop = arr[c:d, a:b]
+        if crop.size == 0:
+            continue
+        s2 = hs.signals.Signal2D(crop.copy())
+        src = _image_axes(sig)
+        if src is not None:
+            for ax, sa, start in zip(s2.axes_manager.signal_axes, src, (a, c)):
+                ax.name = sa.name
+                ax.units = sa.units
+                ax.scale = float(sa.scale)
+                ax.offset = float(sa.offset) + start * float(sa.scale)
+        s2.metadata.General.title = label
+        out[label] = s2
+    return out
+
+
 def set_tl_window(session: EELSSession, roi_name: str, window) -> Dict[str, Any]:
     """t/λ-Fenster setzen (None = aus); prueft, dass Pixel uebrig bleiben."""
     roi = get(session, roi_name)

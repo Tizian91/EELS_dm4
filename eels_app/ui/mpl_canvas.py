@@ -619,8 +619,12 @@ class MultiMapCanvas(_CanvasBase):
                   mask=None, scalebar=None, zero_floor: bool = False,
                   origin: str = "upper", overlay_boxes=None,
                   overlay_image=None, spec_extra: Optional[dict] = None,
-                  fixed_limits=None) -> None:
+                  fixed_limits=None, own_scale: Optional[dict] = None) -> None:
         """``maps``: Dict ``name -> Signal2D`` (oder 2D-ndarray).
+
+        ``own_scale``: ``{name: Farbbalken-Beschriftung}`` fuer Karten mit
+        anderer Groesse (z. B. eine mitgezeigte Dickenkarte): eigene Farbskala
+        und eigener Farbbalken, unabhaengig von gemeinsamer/fester Skala.
 
         ``fixed_limits``: ``(vmin, vmax)`` -> feste Farbskala fuer ALLE Karten
         (z. B. zwei Proben mit identischer Skala vergleichen); hat Vorrang vor
@@ -654,9 +658,11 @@ class MultiMapCanvas(_CanvasBase):
             "origin": origin, "overlay_boxes": overlay_boxes,
             "overlay_image": overlay_image,
             "fixed_limits": (tuple(fixed_limits) if fixed_limits else None),
+            "own_scale": dict(own_scale or {}),
         }
         if spec_extra:
             self._last_spec.update(spec_extra)
+        own = dict(own_scale or {})
         arrays = {}
         for name, data in raw.items():
             data = data.copy()
@@ -665,8 +671,9 @@ class MultiMapCanvas(_CanvasBase):
             arrays[name] = data
 
         vmin = vmax = None
-        if shared_scale:
-            allvals = np.concatenate([a.ravel() for a in arrays.values()])
+        shared_vals = [a.ravel() for k, a in arrays.items() if k not in own]
+        if shared_scale and shared_vals:
+            allvals = np.concatenate(shared_vals)
             vmin, vmax = _scale_limits(allvals, clip_percentile)
             if zero_floor and vmin is not None:
                 vmin = 0.0
@@ -681,7 +688,9 @@ class MultiMapCanvas(_CanvasBase):
         axes, im, ov_im, ov_ax = [], None, None, None
         for i, (name, data) in enumerate(arrays.items(), start=1):
             ax = self.figure.add_subplot(rows, cols, i)
-            if fixed_limits:
+            if name in own:
+                lo, hi = _scale_limits(data, clip_percentile)
+            elif fixed_limits:
                 lo, hi = fixed_limits
             elif shared_scale:
                 lo, hi = vmin, vmax
@@ -700,14 +709,21 @@ class MultiMapCanvas(_CanvasBase):
             if _im is not None:
                 ov_im, ov_ax = _im, ax
             _draw_boxes(ax, overlay_boxes)
+            if name in own:
+                if not overlay_cbar:
+                    cbar = self.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+                    if own[name]:
+                        cbar.set_label(own[name], fontsize=8)
+                continue
             axes.append(ax)
+            shared_im = im
             if not shared_scale and not overlay_cbar:
                 cbar = self.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
                 if colorbar_label:
                     cbar.set_label(colorbar_label, fontsize=8)
 
-        if shared_scale and im is not None and not overlay_cbar:
-            cbar = self.figure.colorbar(im, ax=axes, fraction=0.046, pad=0.04)
+        if shared_scale and axes and not overlay_cbar:
+            cbar = self.figure.colorbar(shared_im, ax=axes, fraction=0.046, pad=0.04)
             if colorbar_label:
                 cbar.set_label(colorbar_label, fontsize=8)
 

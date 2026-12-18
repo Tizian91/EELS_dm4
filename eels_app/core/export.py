@@ -88,11 +88,14 @@ def write_map_xy_csv(path: str, sig: Any, name: str,
 def write_results_csv(folder: str, maps: Dict[str, Any], kind: str = "at%",
                       mask: Optional[Any] = None,
                       meta: Optional[Dict[str, Any]] = None,
-                      layout: str = "xy") -> List[str]:
+                      layout: str = "xy",
+                      value_labels: Optional[Dict[str, str]] = None) -> List[str]:
     """Schreibt ``summary.csv`` + je Karte ``map_<Element>.csv`` nach ``folder``.
 
     ``layout``: ``"xy"`` (Standard) = Spalten x, y, Wert (+ Maske), s.
     :func:`write_map_xy_csv`; ``"grid"`` = 2D-Gitter wie das Bild.
+    ``value_labels``: Spaltenname je Karte (Standard ``"<Name> (<kind>)"``),
+    z. B. fuer eine mitexportierte Dickenkarte.
     Gibt die geschriebenen Pfade zurueck. ``kind``: Beschriftung (at%/Intensitaet).
     """
     os.makedirs(folder, exist_ok=True)
@@ -120,7 +123,8 @@ def write_results_csv(folder: str, maps: Dict[str, Any], kind: str = "at%",
         if layout == "grid":
             np.savetxt(path, data, delimiter=",", fmt="%.6g")
         else:
-            write_map_xy_csv(path, sig, f"{element} ({kind})", mask=mask)
+            write_map_xy_csv(path, sig, (value_labels or {}).get(
+                element, f"{element} ({kind})" if kind else str(element)), mask=mask)
         written.append(path)
     return written
 

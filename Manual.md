@@ -906,6 +906,13 @@ lässt sich eine ROI mit mehreren Modellen auswerten und mehrere ROIs vergleiche
 - **„+ Gesamte Karte als ROI"** legt die ROI „Gesamte Karte" an. Sie mittelt
   alle Pixel und lässt die ausgeschlossenen Bereiche (§7) weg. Sie dient als
   Referenz für Mittelwerte und ELNES.
+- **„Dickenkarte der ROI …"** zeigt die Dickenkarte (t/λ, falls bestimmt auch
+  t in nm) **nur für das Rechteck der gewählten ROI** — ohne Fit, auch für ROIs
+  ohne Pixelkarte. Im Fenster stehen die üblichen Werkzeuge bereit: feste
+  Skala, Maßstab, Figuren-Editor und **„Daten exportieren (CSV)"** (Spalten x,
+  y, Wert). x/y sind wie bei den ROI-Elementkarten die Position in der
+  Gesamtkarte. Ausgeschlossene Pixel und Pixel außerhalb des t/λ-Fensters der
+  ROI sind ausgeblendet; in der CSV stehen sie mit „Maske = 0".
 - Im **Pixel-Inspektor** erscheinen dieselben ROIs als Kästen und lassen sich
   dort als Mittel-Vorschau ansehen („Ansicht:", §8).
 - **Ausgeschlossene Pixel** (§7, „Pixel ausschließen …") werden in **jeder** ROI
@@ -974,6 +981,10 @@ jedem Modell ausgewertet, das Elemente hat.
   **„ROI-Karte"** mit denselben Anzeige-/Export-Werkzeugen wie die Vollkarten
   (Ergebnis-Art links unter „ROI-Karte: Anzeige"). Ins Übersichtsbild legen:
   Reiter **„Übersichtsbilder"**, Overlay-Quelle **„ROI-Karte"** (siehe 8b).
+  Der Haken **„Dickenkarte mitzeigen"** unter den Karten hängt die Dickenkarte
+  desselben Ausschnitts als weitere Karte an. Sie hat eine eigene Farbskala,
+  gemeinsame/feste Skala und at%-Renormierung wirken nicht auf sie, und sie
+  wird mit „Daten exportieren (CSV)" und im Figuren-Editor mitexportiert.
   Je **ROI × Modell** wird eine eigene Pixelkarte gespeichert. Ein neuer
   Karten-Fit desselben Paares ersetzt nur diese Karte. Welche Karte angezeigt
   wird, wählst du links unter „ROI-Karte: Anzeige" → **„Karte:"** (ROI · Modell)

@@ -203,6 +203,8 @@ class MapDisplayPanel(QWidget):
                  thickness_provider: Optional[Callable] = None,
                  model_provider: Optional[Callable[[], str]] = None,
                  exclusion_provider: Optional[Callable] = None,
+                 extra_maps_provider: Optional[Callable[[], dict]] = None,
+                 extra_label: str = "Dickenkarte mitzeigen",
                  compact: bool = False,
                  parent: QWidget = None) -> None:
         super().__init__(parent)
@@ -220,6 +222,13 @@ class MapDisplayPanel(QWidget):
         self._thickness_provider = thickness_provider or (lambda: None)
         # Name des Modells, dessen Karten gezeigt werden (fuers Overlay).
         self._model_provider = model_provider or (lambda: None)
+        # Zusatzkarten (z. B. Dicke) ``{Name: 2D-Array}`` - mit eigener Skala,
+        # ohne Renorm/Dicken-Normierung, per Haken zuschaltbar.
+        self._extra_provider = extra_maps_provider
+        self._extra_label = extra_label
+        self._extra_names: list = []
+        # Karten mit eigener Farbskala/-balken {Name: Beschriftung} (set_maps).
+        self._own_scale: dict = {}
         self._maps: dict = {}
         self._kind = "at%"
         self._tn_info = None
@@ -334,6 +343,14 @@ class MapDisplayPanel(QWidget):
         self.spin_smooth.setToolTip("Fenstergroesse n×n der Box-Glättung.")
         self.spin_smooth.valueChanged.connect(self._replot)
         disp2.addWidget(self.spin_smooth)
+        self.chk_extra = QCheckBox(self._extra_label)
+        self.chk_extra.setToolTip(
+            "Zusätzlich die Dickenkarte desselben Ausschnitts zeigen (eigene "
+            "Farbskala; nicht renormiert/normiert). Wird mit „Daten exportieren "
+            "(CSV)“ und im Figuren-Editor mitexportiert.")
+        self.chk_extra.stateChanged.connect(self._replot)
+        self.chk_extra.setVisible(self._extra_provider is not None)
+        disp2.addWidget(self.chk_extra)
         disp2.addStretch(1)
         v.addLayout(disp2)
 
@@ -399,16 +416,20 @@ class MapDisplayPanel(QWidget):
     # ------------------------------------------------------------------
     # Oeffentliche API
     # ------------------------------------------------------------------
-    def set_maps(self, maps: dict, kind: str) -> None:
-        """Neue Karten uebernehmen (Auswahl + RGB angleichen, neu zeichnen)."""
+    def set_maps(self, maps: dict, kind: str, own_scale: dict = None) -> None:
+        """Neue Karten uebernehmen (Auswahl + RGB angleichen, neu zeichnen).
+        ``own_scale`` = ``{Name: Farbbalken-Beschriftung}`` fuer Karten mit
+        eigener Skala (verschiedene Groessen in einem Panel)."""
         self._maps = dict(maps or {})
         self._kind = kind
+        self._own_scale = dict(own_scale or {})
         self._refresh_elem_checks()
         self._refresh_rgb_combos()
         self._replot()
 
     def clear(self) -> None:
         self._maps = {}
+        self._own_scale = {}
         self._refresh_elem_checks()
         self._refresh_rgb_combos()
         self.canvas.clear()
@@ -467,7 +488,42 @@ class MapDisplayPanel(QWidget):
             maps = renorm
             label = "at% (norm.: " + ", ".join(maps.keys()) + ")"
         maps, label, self._tn_info = self._thickness_norm(maps, label)
+        maps = self._with_extras(maps)
         return maps, label
+
+    def _with_extras(self, maps: dict) -> dict:
+        """Zusatzkarten anhaengen (Haken an, gleiche Form wie die Karten).
+        Sie uebernehmen die Achsen-Kalibrierung der ersten Karte."""
+        self._extra_names = []
+        if (self._extra_provider is None or not self.chk_extra.isChecked()
+                or not maps):
+            return maps
+        try:
+            extra = self._extra_provider() or {}
+        except Exception:  # noqa: BLE001
+            extra = {}
+        first = next(iter(maps.values()))
+        shape = np.asarray(getattr(first, "data", first)).shape
+        out = dict(maps)
+        for name, arr in extra.items():
+            arr = np.asarray(getattr(arr, "data", arr), dtype=float)
+            if arr.shape != shape or name in out:
+                continue
+            if hasattr(first, "deepcopy"):
+                sig = first.deepcopy()
+                sig.data = arr.copy()
+                sig.metadata.General.title = name
+            else:
+                sig = arr.copy()
+            out[name] = sig
+            self._extra_names.append(name)
+        return out
+
+    def _own_labels(self) -> dict:
+        """Karten mit eigener Skala: per set_maps + mitgezeigte Zusatzkarten."""
+        out = dict(self._own_scale)
+        out.update({n: n for n in self._extra_names})
+        return out
 
     def _thickness_norm(self, maps: dict, label: str):
         """Optionale Dicken-Normierung (nur Intensitaetskarten)."""
@@ -510,7 +566,8 @@ class MapDisplayPanel(QWidget):
             scalebar=self._scalebar_info(),
             zero_floor=self.chk_zero.isChecked(),
             spec_extra=self._spec_extra(),
-            fixed_limits=self.fixed_limits())
+            fixed_limits=self.fixed_limits(),
+            own_scale=self._own_labels())
         if self._tn_active():
             base = label
         else:
@@ -525,9 +582,12 @@ class MapDisplayPanel(QWidget):
             return np.nanmean(d) if d.size else float("nan")
 
         fmt = "{:.3g}" if self._tn_active() else "{:.2f}"
-        txt = "   ".join(f"{el}: {fmt.format(_mean(m))}" for el, m in maps.items())
+        txt = "   ".join(f"{el}: " + ("{:.3g}" if el in self._extra_names else fmt)
+                         .format(_mean(m)) for el, m in maps.items())
         suffix = " · maskiert" if mask is not None else ""
-        self.lbl.setText(f"Mittelwerte ({base}{suffix}):  {txt}"
+        head = (f"Mittelwerte ({base}{suffix})" if base
+                else f"Mittelwerte{' (maskiert)' if mask is not None else ''}")
+        self.lbl.setText(f"{head}:  {txt}"
                          + exclusion_note(self._exclusion_keep())
                          + thickness_norm_note(self._tn_info))
 
@@ -581,7 +641,8 @@ class MapDisplayPanel(QWidget):
         try:
             written = ex.write_results_csv(
                 folder, maps, kind=(label if self._tn_active() else self._kind),
-                mask=mask, meta=meta)
+                mask=mask, meta=meta,
+                value_labels=self._own_labels())
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "Hinweis",
                                 f"CSV-Export fehlgeschlagen: {exc}")

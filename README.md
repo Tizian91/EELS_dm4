@@ -186,6 +186,9 @@ Ausbaustufe 5 — **ROI-Karten** (eigener Reiter):
   Spalten, Element-Auswahl + at%-Renormierung, Kontrast, Vakuum-Maske, Maßstab,
   Nullpunkt, RGB, Figuren-Editor, CSV). Navigator/Karten in einem ziehbaren
   Splitter
+- **Dickenkarte je ROI**: per Haken neben den ROI-Karten (eigene Farbskala,
+  mitexportiert) oder über „Dickenkarte der ROI …" für jede ROI auch ohne
+  Pixelkarte - Anzeige, Figuren-Editor, CSV (x, y, Wert)
 - **Einbettung an der echten Position** ins Übersichtsbild (SI-Box) — im Reiter
   *Übersichtsbilder* über die **Overlay-Quelle „ROI-Karte"**
 
