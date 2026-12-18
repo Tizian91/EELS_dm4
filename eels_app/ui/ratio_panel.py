@@ -70,6 +70,13 @@ def stats_text(st: dict, recipe: dict, norm_value=None) -> str:
         f"(Nachbarn) {_f(st.get('noise_cv'), '{:.1%}')}, aus Fit-σ "
         f"{_f(st.get('expected_cv'), '{:.1%}')}")
     lines.append("→ " + rmod.homogeneity_text(st))
+    sc = st.get("scales") or []
+    if len(sc) > 1:
+        lines.append("Homogenität je Binning (Intensitäten in Blöcken summiert):")
+        lines += ["  " + ln for ln in rmod.scales_text(sc).splitlines()]
+        verdict = rmod.scale_verdict(sc)
+        if verdict:
+            lines.append("→ " + verdict)
     return "\n".join(lines)
 
 

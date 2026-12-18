@@ -1444,6 +1444,33 @@ erwartete Streuung angezeigt — nur als Zusatzinfo: die Fit-Unsicherheiten von
 HyperSpy berücksichtigen die Kopplung an den Untergrund nicht und fallen meist
 zu klein aus.
 
+**Homogenität je Binning (Längenskala).** Dieselbe Prüfung läuft zusätzlich nach
+**Binnen** der Intensitäten in nicht überlappende Blöcke von 2×2, 4×4 und 8×8
+Pixeln (nur vollständig gültige Blöcke, mindestens 25 Blöcke je Stufe; die
+Blockgröße wird in nm angegeben, wenn die Karte kalibriert ist). Als Rauschen
+dient dabei das 1×1-Pixelrauschen geteilt durch b — so viel Rauschen bleibt
+übrig, wenn b² unabhängige Pixel summiert werden.
+
+- Bleibt **Streuung/Rauschen ≈ 1 auf allen Stufen**, ist die Karte bis zur
+  größten Blockgröße homogen.
+- **Steigt der Wert mit dem Binning**, gibt es Struktur, die größer als ein
+  Pixel ist: Das Rauschen sinkt mit dem Binnen, die Struktur bleibt. Die erste
+  Stufe über 1,3 zeigt, ab welcher Längenskala die Variation sicher nachweisbar ist.
+- Zur Kontrolle steht das Rauschen aus benachbarten **Blöcken** in Klammern.
+  Liegt es deutlich über dem erwarteten Wert, sind die Blöcke schon so groß wie
+  die Struktur (Nachbarblöcke liegen in verschiedenen Bereichen) — deshalb wird
+  es nicht als Maßstab verwendet.
+
+> Voraussetzung ist **unkorreliertes Pixelrauschen** — erfüllt bei pixelweisen
+> Fits der Rohdaten. Bei einem Modell auf **PCA-entrauschten** Daten ist das
+> Rauschen räumlich korreliert; die Skalen-Analyse überschätzt dann die Struktur
+> (das Programm weist darauf hin).
+
+Binnen und Glätten sind verwandt: Glätten ist ein gleitendes Binnen (gleiche
+Mittelung, aber die Pixel bleiben erhalten und werden voneinander abhängig).
+Für die Darstellung eignet sich Glätten, für Statistik das Binnen — deshalb
+rechnet die Kennzahl immer auf ungeglätteten bzw. gebinnten Daten.
+
 ### Zwei Proben vergleichen (z. B. Ausgangs- und Zielzustand)
 
 1. In der **Referenz-Session** (Zielzustand) das Verhältnis berechnen,

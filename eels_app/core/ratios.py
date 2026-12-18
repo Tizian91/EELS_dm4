@@ -126,6 +126,18 @@ def _element_data(v, model: str, num: str, den: str):
                      f"{', '.join(missing) or num + '/' + den}.")
 
 
+def _pixel_size(sig):
+    """(Pixelgroesse, Einheit) der Karte oder None (unkalibriert)."""
+    try:
+        ax = sig.axes_manager.signal_axes[0]
+        units = str(ax.units or "")
+        if not units or "undefined" in units:
+            return None
+        return float(ax.scale), units
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _same_mlls_component(v, model: str, num: str, den: str) -> bool:
     """True, wenn Zaehler und Nenner aus EINER MLLS-Referenz stammen
     (dann ist das Verhaeltnis konstant = das der Referenz)."""
@@ -211,23 +223,170 @@ def neighbor_noise_cv(ratio) -> float:
     """Pixelrauschen (relativ) aus Differenzen direkt benachbarter Pixel:
     robuste Std der Differenzen / sqrt(2) / Median. Modellfrei; glatte
     raeumliche Variation (Gradienten, Domaenen > 1 Pixel) faellt heraus,
-    Struktur auf Pixelskala zaehlt mit (-> eher konservativ)."""
+    Struktur auf Pixelskala zaehlt mit (-> eher konservativ). Die
+    Differenzen werden JE RICHTUNG um ihren Median zentriert - sonst blaest
+    ein Gradient in nur einer Richtung (waagerechte Differenzen verschoben,
+    senkrechte nicht) die Schaetzung auf."""
     r = np.asarray(ratio, dtype=float)
     if r.ndim == 1:
         r = r[None, :]
     diffs = [(r[:, 1:] - r[:, :-1]).ravel()]
     if r.shape[0] > 1:
         diffs.append((r[1:, :] - r[:-1, :]).ravel())
-    d = np.concatenate(diffs)
-    d = d[np.isfinite(d)]
+    centred = []
+    for d in diffs:
+        d = d[np.isfinite(d)]
+        if d.size:
+            centred.append(d - np.median(d))
+    d = np.concatenate(centred) if centred else np.zeros(0)
     vals = r[np.isfinite(r)]
     if d.size < 10 or not vals.size:
         return float("nan")
     med = float(np.median(vals))
     if not med:
         return float("nan")
-    mad = float(np.median(np.abs(d - np.median(d))))
+    mad = float(np.median(np.abs(d)))
     return float(1.4826 * mad / np.sqrt(2.0) / abs(med))
+
+
+# Binning-Stufen der Skalen-Analyse und Mindestzahl vollstaendiger Bloecke,
+# unter der eine Stufe nicht ausgewertet wird (Nachbar-Rauschen zu unsicher).
+BIN_SCALES = (1, 2, 4, 8)
+MIN_BLOCKS = 25
+
+
+def bin_blocks(a, b: int) -> np.ndarray:
+    """Summe je b x b-Block (Rest am Rand abgeschnitten)."""
+    a = np.asarray(a, dtype=float)
+    ny, nx = (a.shape[0] // b) * b, (a.shape[1] // b) * b
+    return a[:ny, :nx].reshape(ny // b, b, nx // b, b).sum(axis=(1, 3))
+
+
+def scale_analysis(Z, N, valid, k_ratio: float = 1.0, bins=BIN_SCALES,
+                   pixel=None) -> List[Dict[str, Any]]:
+    """Homogenitaet auf mehreren Laengenskalen: Intensitaeten in b x b-Bloecke
+    BINNEN (nicht ueberlappend, nur VOLLSTAENDIG gueltige Bloecke), dann
+    Z/N je Block.
+
+    Kennzahl je Stufe = Streuung der Bloecke / ERWARTETES Rauschen
+    ``white_noise_cv`` = Rauschen(1 x 1, Nachbarn) / b (b² Pixel summiert,
+    unkorreliertes Pixelrauschen). Reines Rauschen: Quotient bleibt ~1;
+    Struktur groesser als ein Pixel: Streuung bleibt, Rauschen sinkt ->
+    Quotient steigt mit b. NICHT das Nachbar-Rauschen der Bloecke als Nenner:
+    sobald die Bloecke so gross wie die Struktur sind, liegen Nachbarbloecke
+    in verschiedenen Domaenen und die Differenzen messen die Struktur mit
+    (Kennzahl wird blind). ``noise_cv`` der Bloecke bleibt als Kontrolle.
+    VORAUSSETZUNG unkorreliertes Pixelrauschen (pixelweise Fits der Roh-
+    daten); bei PCA-Daten ist es korreliert -> Struktur wird ueberschaetzt.
+
+    ``pixel=(scale, units)`` -> Blockgroesse als Laenge (``size``)."""
+    Z = np.asarray(Z, dtype=float)
+    N = np.asarray(N, dtype=float)
+    valid = np.asarray(valid, dtype=bool)
+    if Z.ndim != 2:
+        return []
+    out: List[Dict[str, Any]] = []
+    noise1 = None
+    for b in bins:
+        b = int(b)
+        if b < 1 or b > min(Z.shape):
+            continue
+        if b == 1:
+            r = np.where(valid, k_ratio * Z / np.where(valid, N, 1.0), np.nan)
+            nb = int(valid.sum())
+        else:
+            cnt = bin_blocks(valid, b)
+            full = cnt >= b * b
+            zs = bin_blocks(np.where(valid, Z, 0.0), b)
+            ns = bin_blocks(np.where(valid, N, 0.0), b)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                r = np.where(full & (ns > 0), k_ratio * zs / ns, np.nan)
+            nb = int(np.isfinite(r).sum())
+        row: Dict[str, Any] = {"bin": b, "blocks": nb}
+        if pixel and pixel[0]:
+            row["size"] = float(pixel[0]) * b
+            row["units"] = pixel[1]
+        if nb < (MIN_BLOCKS if b > 1 else 2):
+            row.update({"pixel_cv": None, "noise_cv": None, "homogeneity": None,
+                        "white_noise_cv": None, "too_few": True})
+            out.append(row)
+            continue
+        d = r[np.isfinite(r)]
+        pcv = _robust_cv(d)
+        ncv = neighbor_noise_cv(r)
+        if b == 1:
+            noise1 = ncv
+        white = (float(noise1 / b) if noise1 is not None and np.isfinite(noise1)
+                 else None)
+        ref = ncv if b == 1 else white
+        row.update({
+            "pixel_cv": pcv, "noise_cv": ncv, "white_noise_cv": white,
+            "homogeneity": (float(pcv / ref) if ref is not None and np.isfinite(ref)
+                            and ref > 0 else None)})
+        out.append(row)
+    return out
+
+
+def _scale_name(row: Dict[str, Any]) -> str:
+    b = row.get("bin")
+    txt = f"{b}×{b}"
+    if row.get("size") and row.get("units"):
+        size, units = float(row["size"]), str(row["units"])
+        if units in ("µm", "um", "μm") and size < 1:
+            size, units = size * 1000.0, "nm"
+        txt += f" ({size:.3g} {units})"
+    return txt
+
+
+def scale_verdict(rows: List[Dict[str, Any]]) -> str:
+    """Kurzurteil ueber die Skalen: ab welcher Blockgroesse Variation."""
+    ok = [r for r in rows or [] if r.get("homogeneity") is not None]
+    if not ok:
+        return ""
+    first = next((r for r in ok if r["homogeneity"] > HOMOGENEOUS_MAX), None)
+    if first is None:
+        return ("homogen im Rahmen des Rauschens auf allen geprüften Skalen "
+                f"(bis {_scale_name(ok[-1])})")
+    rising = (len(ok) > 1 and ok[-1]["homogeneity"] > 1.2 * ok[0]["homogeneity"])
+    txt = f"räumliche Variation ab {_scale_name(first)}"
+    if rising:
+        txt += " - Streuung/Rauschen steigt mit dem Binning (Struktur größer als die Pixel)"
+    return txt
+
+
+def scales_text(rows: List[Dict[str, Any]]) -> str:
+    """Eine Zeile je Binning-Stufe (fuer Anzeige/Protokoll)."""
+    lines = []
+    for r in rows or []:
+        name = _scale_name(r)
+        if r.get("too_few"):
+            lines.append(f"{name}: zu wenige vollständige Blöcke ({r.get('blocks')})")
+            continue
+        h = r.get("homogeneity")
+        if r.get("bin", 1) == 1:
+            noise = f"Rauschen {_pct(r.get('noise_cv'))}"
+        else:
+            noise = (f"Rauschen erwartet {_pct(r.get('white_noise_cv'))} "
+                     f"(Nachbarblöcke {_pct(r.get('noise_cv'))})")
+        lines.append(
+            f"{name}: {r.get('blocks')} {'Pixel' if r.get('bin', 1) == 1 else 'Blöcke'}"
+            f" · Streuung {_pct(r.get('pixel_cv'))} · {noise}"
+            + (f" · Streuung/Rauschen {h:.2f}" if h is not None else ""))
+    return "\n".join(lines)
+
+
+def scales_short(rows: List[Dict[str, Any]]) -> str:
+    """Kompakt fuer Tabellen: '1×1 1.1 · 2×2 1.4 · ...'."""
+    return " · ".join(f"{r['bin']}×{r['bin']} {r['homogeneity']:.2f}"
+                      for r in rows or [] if r.get("homogeneity") is not None)
+
+
+def _pct(v) -> str:
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return "–"
+    return f"{v:.1%}" if np.isfinite(v) else "–"
 
 
 _STAT_KEYS = ("mean", "median", "std", "cv", "robust_cv", "pixel_cv",
@@ -338,6 +497,15 @@ def compute(session: EELSSession, recipe: Dict[str, Any]) -> Dict[str, Any]:
     if basis == "at%" and not recipe.get("use_k"):
         warnings.append("Kein Live-Modell: Verhältnis aus den gespeicherten "
                         "at%-Karten, keine Fit-Unsicherheiten.")
+    try:
+        src = combos.stamp(session, roi, model, v=v).get("data_source")
+    except Exception:  # noqa: BLE001
+        src = None
+    if src == "pca":
+        warnings.append("Fit auf PCA-Daten: das Pixelrauschen ist räumlich "
+                        "korreliert - die Homogenitäts-Kennzahlen (vor allem je "
+                        "Binning) überschätzen die Struktur. Für die Aussage "
+                        "ein Modell auf den Rohdaten verwenden.")
     if _same_mlls_component(v, model, num, den):
         warnings.append(f"{num} und {den} stammen aus EINER MLLS-Referenz - das "
                         "Verhältnis ist dann konstant (= das der Referenz).")
@@ -348,6 +516,8 @@ def compute(session: EELSSession, recipe: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("Keine gültigen Pixel (Maske/Nenner-Schwelle zu streng?).")
     st = ratio_stats(arr["ratio"], arr["ratio_raw"], arr["rel_sigma"])
     st["sum_ratio"] = arr["sum_ratio"]
+    st["scales"] = scale_analysis(Z, N, arr["valid"], k_ratio,
+                                  pixel=_pixel_size(tpl))
     lab = ratio_label(recipe)
     rsig = tpl.deepcopy()
     rsig.data = arr["ratio"]
@@ -502,6 +672,10 @@ def hold(session: EELSSession, recipe: Dict[str, Any],
         neighbor_noise_rel=_round(st.get("noise_cv")),
         fit_sigma_rel=_round(st.get("expected_cv")),
         spread_to_noise=_round(st.get("homogeneity"), 3),
+        spread_to_noise_by_binning={
+            f"{r['bin']}x{r['bin']}": _round(r.get("homogeneity"), 3)
+            for r in st.get("scales") or [] if r.get("homogeneity") is not None}
+        or None,
         pixels=st.get("n"), pixels_below_threshold=e["n_below"])
     return e
 
@@ -643,7 +817,8 @@ def write_csv(session: EELSSession, items: List[Dict[str, Any]], path: str) -> i
     import csv
     head = ["Name", "Quelle", "Modell", "Verhältnis", "Σ-Verhältnis", "Median",
             "Mittel", "Std", "Streuung Pixel (rel.)", "Pixelrauschen (rel.)",
-            "Streuung/Rauschen", "Fit-σ (rel.)", "Pixel", "unter Schwelle", "Normierung", "Normierfaktor",
+            "Streuung/Rauschen", "Streuung/Rauschen je Binning", "Fit-σ (rel.)",
+            "Pixel", "unter Schwelle", "Normierung", "Normierfaktor",
             "k angewandt", "Glätten", "Nenner-Schwelle", "Herkunft", "Status",
             "Festgehalten"]
     n = 0
@@ -660,7 +835,9 @@ def write_csv(session: EELSSession, items: List[Dict[str, Any]], path: str) -> i
                         _fmt(st.get("sum_ratio")), _fmt(st.get("median")),
                         _fmt(st.get("mean")), _fmt(st.get("std")),
                         _fmt(st.get("pixel_cv")), _fmt(st.get("noise_cv")),
-                        _fmt(st.get("homogeneity")), _fmt(st.get("expected_cv")),
+                        _fmt(st.get("homogeneity")),
+                        scales_short(st.get("scales")).replace(".", ","),
+                        _fmt(st.get("expected_cv")),
                         st.get("n", ""),
                         e.get("n_below", ""), norm_text(r, e.get("norm_value")),
                         _fmt(e.get("norm_value")),

@@ -367,6 +367,11 @@ def ratio_section(session) -> List[Dict[str, Any]]:
             "neighbor_noise_rel": st.get("noise_cv"),
             "fit_sigma_rel": st.get("expected_cv"),
             "spread_to_noise": st.get("homogeneity"),
+            "spread_to_noise_by_binning": {
+                f"{s['bin']}x{s['bin']}": s.get("homogeneity")
+                for s in st.get("scales") or []
+                if s.get("homogeneity") is not None} or None,
+            "scale_verdict": _ratios.scale_verdict(st.get("scales") or []) or None,
             "pixels": st.get("n"), "held": e.get("held")})
     return out
 
@@ -579,8 +584,9 @@ def report_markdown(rep: Dict[str, Any]) -> str:
     if rat:
         L += ["## Verhältniskarten (Zähler und Nenner aus einem Modell)", "",
               "| Name | Quelle | Modell | Verhältnis | ΣZ/ΣN | Median | "
-              "Streuung Pixel | Pixelrauschen | Streuung/Rauschen | Normierung |",
-              "|---|---|---|---|---|---|---|---|---|---|"]
+              "Streuung Pixel | Pixelrauschen | Streuung/Rauschen | "
+              "je Binning | Normierung |",
+              "|---|---|---|---|---|---|---|---|---|---|---|"]
 
         def _g(v, fmt):
             v = _num(v)
@@ -593,10 +599,15 @@ def report_markdown(rep: Dict[str, Any]) -> str:
                      f"{_g(x.get('pixel_spread_rel'), '{:.1%}')} | "
                      f"{_g(x.get('neighbor_noise_rel'), '{:.1%}')} | "
                      f"{_g(x.get('spread_to_noise'), '{:.2f}')} | "
-                     f"{x.get('normalization_text')} |")
+                     + (" · ".join(f"{k.replace('x', '×')} {v:.2f}" for k, v in
+                                   (x.get("spread_to_noise_by_binning") or {}).items())
+                        or "–")
+                     + f" | {x.get('normalization_text')} |")
         L += ["", "Streuung/Rauschen ≈ 1: homogen im Rahmen des Pixelrauschens "
               "(Rauschen aus Differenzen benachbarter Pixel); deutlich > 1: "
-              "räumliche Variation.", ""]
+              "räumliche Variation. „je Binning“: dieselbe Kennzahl nach "
+              "Summieren der Intensitäten in b×b-Blöcken - steigt sie mit b, "
+              "ist die Struktur größer als ein Pixel.", ""]
 
     roi = rep.get("roi_fits") or []
     if roi:
@@ -826,7 +837,14 @@ def methods_text(rep: Dict[str, Any]) -> str:
         r += (". Map-average ratios are given as the ratio of the summed "
               "intensities. Spatial homogeneity was assessed by comparing the "
               "robust pixel-to-pixel spread (1.4826·MAD/median) with the pixel "
-              "noise estimated from differences between neighbouring pixels.")
+              "noise estimated from differences between neighbouring pixels")
+        bins = sorted({int(k.split("x")[0]) for x in rat
+                       for k in (x.get("spread_to_noise_by_binning") or {})})
+        if len(bins) > 1:
+            r += (", repeated after summing the intensities in non-overlapping "
+                  f"b×b blocks (b = {', '.join(str(b) for b in bins)}) to probe "
+                  "the length scale of any variation")
+        r += "."
         ext = [x for x in rat if x.get("normalization") == "factor"
                and _num(x.get("normalization_value"))]
         if ext:

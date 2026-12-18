@@ -119,6 +119,58 @@ class TestArrays(unittest.TestCase):
         self.assertIn("Variation", ratios.homogeneity_text(st))
         self.assertTrue(np.isnan(st["expected_cv"]))
 
+    def test_noise_one_direction_gradient(self):
+        # Gradient nur in x: Rauschen darf dadurch nicht ueberschaetzt werden
+        rng = np.random.default_rng(2)
+        Z = np.tile(np.linspace(2, 8, 60), (60, 1)) + rng.normal(0, 0.05, (60, 60))
+        r = Z / 10.0
+        true = 0.05 / 10 / np.median(r)
+        self.assertAlmostEqual(ratios.neighbor_noise_cv(r), true, delta=0.15 * true)
+
+    def test_scales_white_noise_stays_homogeneous(self):
+        rng = np.random.default_rng(3)
+        Z = 4 + rng.normal(0, 0.4, (96, 96))
+        N = 10 + rng.normal(0, 0.5, (96, 96))
+        rows = ratios.scale_analysis(Z, N, np.ones((96, 96), bool))
+        self.assertEqual([r["bin"] for r in rows], [1, 2, 4, 8])
+        for r in rows:
+            self.assertLess(r["homogeneity"], ratios.HOMOGENEOUS_MAX, r)
+        # Block-Rauschen folgt der Erwartung fuer weisses Rauschen (1/b)
+        r8 = rows[-1]
+        self.assertAlmostEqual(r8["noise_cv"], r8["white_noise_cv"],
+                               delta=0.35 * r8["white_noise_cv"])
+        self.assertIn("allen geprüften Skalen", ratios.scale_verdict(rows))
+
+    def test_scales_reveal_structure(self):
+        # Domänen (Periode 32 px, ±3 %) unter starkem Pixelrauschen (10 %):
+        # bei 1x1 kaum sichtbar, mit Binning deutlich
+        rng = np.random.default_rng(4)
+        y, x = np.mgrid[0:96, 0:96]
+        Z = 4 * (1 + 0.03 * np.sign(np.sin(2 * np.pi * x / 32) * np.sin(2 * np.pi * y / 32)))
+        Z = Z + rng.normal(0, 0.4, Z.shape)
+        N = np.full(Z.shape, 10.0)
+        rows = ratios.scale_analysis(Z, N, np.ones(Z.shape, bool))
+        h = {r["bin"]: r["homogeneity"] for r in rows}
+        self.assertLess(h[1], ratios.HOMOGENEOUS_MAX)
+        self.assertGreater(h[8], 2.0)
+        v = ratios.scale_verdict(rows)
+        self.assertIn("Variation ab", v)
+        self.assertIn("steigt mit dem Binning", v)
+
+    def test_scales_blocks_need_all_pixels_and_enough_blocks(self):
+        Z = np.full((16, 16), 4.0) + np.random.default_rng(5).normal(0, 0.1, (16, 16))
+        N = np.full((16, 16), 10.0)
+        valid = np.ones((16, 16), bool)
+        valid[0, 0] = False
+        rows = {r["bin"]: r for r in ratios.scale_analysis(
+            Z, N, valid, pixel=(2.0, "nm"))}
+        self.assertEqual(rows[2]["blocks"], 63)          # 64 - der angebrochene
+        self.assertEqual(rows[2]["size"], 4.0)
+        self.assertTrue(rows[8]["too_few"])               # 3 volle Bloecke
+        self.assertIn("4×4 (8 nm)", ratios.scales_text(list(rows.values())))
+        self.assertEqual(ratios._scale_name({"bin": 2, "size": 0.00874, "units": "µm"}),
+                         "2×2 (8.74 nm)")
+
     def test_k_ratio(self):
         a = ratios.ratio_arrays(np.ones((2, 2)), np.full((2, 2), 2.0),
                                 min_den_frac=0, k_ratio=1.5)
@@ -134,6 +186,8 @@ class TestCompute(_Patched):
         self.assertIsNone(res["normalized"])
         self.assertEqual(list(res["maps"]), ["N/Mo"])
         self.assertEqual(res["basis"], "intensity")
+        self.assertEqual([r["bin"] for r in res["stats"]["scales"]], [1, 2, 4])
+        self.assertTrue(all(r.get("too_few") for r in res["stats"]["scales"][1:]))
         res = ratios.compute(s, _recipe(norm="self"))
         np.testing.assert_allclose(res["normalized"].data, 1.0)
         res = ratios.compute(s, _recipe(norm="factor", factor=0.8))
