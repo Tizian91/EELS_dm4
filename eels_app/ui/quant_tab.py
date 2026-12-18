@@ -48,6 +48,7 @@ from .map_display import (
     thickness_norm_note,
 )
 from .mpl_canvas import ImageCanvas, MultiMapCanvas, SpectrumCanvas
+from .ratio_panel import RatioPanel
 
 
 class QuantTab(QWidget):
@@ -746,6 +747,10 @@ class QuantTab(QWidget):
         pv.addLayout(split, 1)
 
         self.plot_tabs.addTab(maps_wrap, "Karten")
+        self.ratio_panel = RatioPanel(
+            lambda: self.session, lambda *a, **k: self.run_async(*a, **k),
+            self.log, roi_mode=False, is_busy=lambda: self.is_busy())
+        self.plot_tabs.addTab(self.ratio_panel, "Verhältnisse")
         self.plot_tabs.addTab(self.canvas_preview, "Fit-Vorschau")
         self.plot_tabs.addTab(ranges_wrap, "Bereiche waehlen")
         self.plot_tabs.addTab(prof_wrap, "Linienprofil")
@@ -2253,10 +2258,12 @@ class QuantTab(QWidget):
         self.model_combo.blockSignals(True)
         self.model_combo.clear()
         self.model_combo.blockSignals(False)
+        self.ratio_panel.reset()
 
     def refresh_after_load(self) -> None:
         """Alle UI-Felder nach dem Laden einer Session wiederherstellen."""
         # Modell-Combo aufbauen
+        self.ratio_panel.reset()
         self._refresh_model_combo()
         # UI aus dem aktiven Modell befuellen
         self._load_ui_from_model()
@@ -2787,6 +2794,7 @@ class QuantTab(QWidget):
         if target in names:
             self.model_combo.setCurrentText(target)
         self.model_combo.blockSignals(False)
+        self.ratio_panel.mark_dirty()
 
     def _on_model_selected(self, index: int) -> None:
         """Wird aufgerufen, wenn der Benutzer ein anderes Modell waehlt."""

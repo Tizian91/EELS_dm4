@@ -261,6 +261,8 @@ class EELSSession:
         self.elnes_recipe: Optional[Dict[str, Any]] = None
         # Festgehaltene kombinierte Karten - s. core/combos.py; combos.json.
         self.combos: List[Dict[str, Any]] = []
+        # Festgehaltene Verhaeltniskarten - s. core/ratios.py; ratios.json.
+        self.ratios: List[Dict[str, Any]] = []
 
         # Multi-Modell-Unterstuetzung:
         # _models: {name -> ModelInstance}, geordnet (Einfuegereihenfolge erhalten).
@@ -357,6 +359,8 @@ class EELSSession:
                         e["label"] = _elnes.auto_label(e)
             from . import combos as _combos
             _combos.rename_model(self, old, new)
+            from . import ratios as _ratios
+            _ratios.rename_model(self, old, new)
         except Exception:  # noqa: BLE001
             pass
 
@@ -671,6 +675,11 @@ class EELSSession:
             _combos.save(self, path)
         except Exception as exc:  # noqa: BLE001
             self.add_log(f"Kombinierte Karten nicht gespeichert: {exc}")
+        try:
+            from . import ratios as _ratios
+            _ratios.save(self, path)
+        except Exception as exc:  # noqa: BLE001
+            self.add_log(f"Verhältniskarten nicht gespeichert: {exc}")
 
         meta = {k: getattr(self, k) for k in self._META_FIELDS}
         meta["active_model"] = self._active_model
@@ -855,6 +864,11 @@ class EELSSession:
             _combos.load(sess, path)
         except Exception:  # noqa: BLE001
             sess.combos = []
+        try:
+            from . import ratios as _ratios
+            _ratios.load(sess, path)
+        except Exception:  # noqa: BLE001
+            sess.ratios = []
         # Aeltere Sessions: einzelne ROI-Karte als benannte ROI uebernehmen.
         try:
             from . import rois as _rois

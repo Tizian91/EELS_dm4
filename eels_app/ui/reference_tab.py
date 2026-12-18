@@ -343,7 +343,9 @@ class ReferenceTab(QWidget):
         cmap = spec.get("cmap", "viridis")
         clip = spec.get("clip_percentile")
         zero = spec.get("zero_floor")
-        if spec.get("shared_scale"):
+        if spec.get("fixed_limits"):
+            vmin, vmax = spec["fixed_limits"]
+        elif spec.get("shared_scale"):
             # „der eine uebrige" gemeinsame Farbbalken: vmin/vmax ueber ALLE
             # eingeblendbaren Karten der aktuellen Quelle.
             allv = np.concatenate([np.asarray(m.data, dtype=float).ravel()
@@ -352,7 +354,7 @@ class ReferenceTab(QWidget):
         else:
             vmin, vmax = _scale_limits(
                 np.asarray(maps[element].data, dtype=float), clip)
-        if zero and vmin is not None:
+        if zero and vmin is not None and not spec.get("fixed_limits"):
             vmin = 0.0
         # Das Overlay zeigt ungeglaettete Daten -> Glättungs-Zusatz weglassen.
         label = (spec.get("colorbar_label") or element).split(" · geglättet")[0]

@@ -203,6 +203,20 @@ Ausbaustufe 6 — **Kombinieren** (eigener Reiter):
   **skalare Anker-Korrektur** (referenziert die anderen Modelle auf die Ref-Skala)
 - reine Anzeige-Zusammenstellung (kein eigenes Modell in der Session)
 
+Ausbaustufe 7 — **Verhältniskarten** (Unterreiter *Verhältnisse* im Quant- und
+ROI-Reiter):
+
+- pixelweise **Z/N** (z. B. N/Mo, S/Mo) mit Zähler und Nenner **aus demselben
+  Modell**; Nenner-Schwelle, Pixel-Ausschluss/t/λ-Fenster, Glätten der
+  Intensitäten **vor** dem Teilen, optional k-Faktoren der Kalibrierung
+- Mittelwert als **ΣZ/ΣN**; **Homogenitäts-Kennzahl** = Streuung der Pixel /
+  Pixelrauschen aus Nachbardifferenzen (≈ 1 → homogen im Rahmen des Rauschens)
+- **Normierung** auf den eigenen Wert oder einen **Referenzwert**, auch direkt
+  aus dem Session-Ordner einer **anderen Probe** (mit Herkunft im Protokoll)
+- **Festhalten** mit Status (aktuell/veraltet), CSV, Abschnitt in der
+  Zusammenfassung + Methods-Text; **feste Farbskala** (min/max) für den
+  Proben-Vergleich (auch Figuren-Editor/Overlay)
+
 Außerdem: Die **Dicken-Map** zeigt jetzt `t/λ` und (bei gegebener MFP/Dichte) die
 echte Dicke `t` in nm **untereinander**.
 

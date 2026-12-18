@@ -618,8 +618,13 @@ class MultiMapCanvas(_CanvasBase):
                   shared_scale: bool = False, clip_percentile=None,
                   mask=None, scalebar=None, zero_floor: bool = False,
                   origin: str = "upper", overlay_boxes=None,
-                  overlay_image=None, spec_extra: Optional[dict] = None) -> None:
+                  overlay_image=None, spec_extra: Optional[dict] = None,
+                  fixed_limits=None) -> None:
         """``maps``: Dict ``name -> Signal2D`` (oder 2D-ndarray).
+
+        ``fixed_limits``: ``(vmin, vmax)`` -> feste Farbskala fuer ALLE Karten
+        (z. B. zwei Proben mit identischer Skala vergleichen); hat Vorrang vor
+        Perzentil/Nullpunkt/gemeinsamer Skala. Landet in der Spec.
 
         ``spec_extra``: zusaetzliche Eintraege fuer ``current_spec()`` (z. B.
         ``thickness_norm`` - damit das Uebersichtsbild-Overlay dieselbe
@@ -648,6 +653,7 @@ class MultiMapCanvas(_CanvasBase):
             "cmap": cmap, "ncols": ncols,
             "origin": origin, "overlay_boxes": overlay_boxes,
             "overlay_image": overlay_image,
+            "fixed_limits": (tuple(fixed_limits) if fixed_limits else None),
         }
         if spec_extra:
             self._last_spec.update(spec_extra)
@@ -675,7 +681,9 @@ class MultiMapCanvas(_CanvasBase):
         axes, im, ov_im, ov_ax = [], None, None, None
         for i, (name, data) in enumerate(arrays.items(), start=1):
             ax = self.figure.add_subplot(rows, cols, i)
-            if shared_scale:
+            if fixed_limits:
+                lo, hi = fixed_limits
+            elif shared_scale:
                 lo, hi = vmin, vmax
             else:
                 lo, hi = _scale_limits(data, clip_percentile)

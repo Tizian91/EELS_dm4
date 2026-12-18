@@ -339,6 +339,38 @@ def _is_empty(v: Any) -> bool:
     return v is None or (isinstance(v, (dict, list, tuple, str)) and len(v) == 0)
 
 
+def ratio_section(session) -> List[Dict[str, Any]]:
+    """Festgehaltene Verhaeltniskarten (core/ratios.py) - ohne Karten."""
+    from . import combos as _combos
+    from . import ratios as _ratios
+    out = []
+    for e in _ratios.entries(session):
+        r = e.get("recipe") or {}
+        st = e.get("stats") or {}
+        fs = r.get("factor_source") or None
+        out.append({
+            "label": e.get("label"),
+            "source": _combos.source_text(r.get("roi"), e.get("loc")),
+            "model": r.get("model"),
+            "ratio": _ratios.ratio_label(r),
+            "numerator": r.get("numerator"), "denominator": r.get("denominator"),
+            "basis": e.get("basis"),
+            "k_ratio": e.get("k_ratio") if r.get("use_k") else None,
+            "denominator_threshold_frac": r.get("min_den_frac"),
+            "smoothing_window": r.get("smooth"),
+            "normalization": r.get("norm"),
+            "normalization_value": e.get("norm_value"),
+            "normalization_source": (_ratios.source_label(fs) if fs else None),
+            "normalization_text": _ratios.norm_text(r, e.get("norm_value")),
+            "sum_ratio": st.get("sum_ratio"), "median": st.get("median"),
+            "pixel_spread_rel": st.get("pixel_cv"),
+            "neighbor_noise_rel": st.get("noise_cv"),
+            "fit_sigma_rel": st.get("expected_cv"),
+            "spread_to_noise": st.get("homogeneity"),
+            "pixels": st.get("n"), "held": e.get("held")})
+    return out
+
+
 def build_report(session) -> Dict[str, Any]:
     """Vollstaendige Zusammenfassung als JSON-faehiges Dict."""
     models = []
@@ -362,6 +394,7 @@ def build_report(session) -> Dict[str, Any]:
                                             "template", "time")}
                      for e in _rois.map_entries(session, include_virtual=False)],
         "rois": [dict(r) for r in getattr(session, "rois", None) or []],
+        "ratios": ratio_section(session),
         "notes": getattr(session, "notes", "") or "",
         "processing_log": list(getattr(session, "processing", None) or []),
     }
@@ -541,6 +574,29 @@ def report_markdown(rep: Dict[str, Any]) -> str:
             L.append(f"| {e.get('roi')} | {e.get('model')} | {e.get('loc')} | "
                      f"{fp} | {(e.get('time') or '').replace('T', ' ')} |")
         L.append("")
+
+    rat = rep.get("ratios") or []
+    if rat:
+        L += ["## Verhältniskarten (Zähler und Nenner aus einem Modell)", "",
+              "| Name | Quelle | Modell | Verhältnis | ΣZ/ΣN | Median | "
+              "Streuung Pixel | Pixelrauschen | Streuung/Rauschen | Normierung |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
+
+        def _g(v, fmt):
+            v = _num(v)
+            return fmt.format(v) if v is not None else "–"
+
+        for x in rat:
+            L.append(f"| {x.get('label')} | {x.get('source')} | {x.get('model')} | "
+                     f"{x.get('ratio')} | {_g(x.get('sum_ratio'), '{:.4g}')} | "
+                     f"{_g(x.get('median'), '{:.4g}')} | "
+                     f"{_g(x.get('pixel_spread_rel'), '{:.1%}')} | "
+                     f"{_g(x.get('neighbor_noise_rel'), '{:.1%}')} | "
+                     f"{_g(x.get('spread_to_noise'), '{:.2f}')} | "
+                     f"{x.get('normalization_text')} |")
+        L += ["", "Streuung/Rauschen ≈ 1: homogen im Rahmen des Pixelrauschens "
+              "(Rauschen aus Differenzen benachbarter Pixel); deutlich > 1: "
+              "räumliche Variation.", ""]
 
     roi = rep.get("roi_fits") or []
     if roi:
@@ -750,6 +806,36 @@ def methods_text(rep: Dict[str, Any]) -> str:
                   + ", ".join(f"{el} {_pm(v[0], v[1], 3)} at.%" for el, v in comp.items())
                   + ".")
         Q.append(q)
+
+    rat = rep.get("ratios") or []
+    if rat:
+        names = sorted({x.get("ratio") for x in rat if x.get("ratio")})
+        thr = sorted({x.get("denominator_threshold_frac") for x in rat
+                      if _num(x.get("denominator_threshold_frac"))})
+        sm = sorted({int(x.get("smoothing_window") or 1) for x in rat} - {1})
+        r = (f"Elemental ratio maps ({', '.join(names)}) were calculated pixel by "
+             "pixel from the fitted edge intensities, with numerator and "
+             "denominator always taken from the same model")
+        if thr:
+            r += (f"; pixels where the denominator fell below "
+                  f"{', '.join(f'{t * 100:g}' for t in thr)} % of its median were "
+                  "discarded")
+        if sm:
+            r += (f", and the intensities were averaged over "
+                  f"{', '.join(f'{w}×{w}' for w in sm)} pixels before division")
+        r += (". Map-average ratios are given as the ratio of the summed "
+              "intensities. Spatial homogeneity was assessed by comparing the "
+              "robust pixel-to-pixel spread (1.4826·MAD/median) with the pixel "
+              "noise estimated from differences between neighbouring pixels.")
+        ext = [x for x in rat if x.get("normalization") == "factor"
+               and _num(x.get("normalization_value"))]
+        if ext:
+            r += (" For comparison between samples, ratio maps were normalised to "
+                  + "; ".join(f"the {x.get('ratio')} of "
+                              f"{x.get('normalization_source') or 'a reference'} "
+                              f"({float(x['normalization_value']):.4g})"
+                              for x in ext[:3]) + ".")
+        Q.append(r)
 
     paras = [" ".join(S), " ".join(P)] + Q
     return "\n\n".join(x for x in paras if x.strip())

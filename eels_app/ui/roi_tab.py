@@ -58,6 +58,7 @@ from . import settings
 from .layout_helpers import make_split_layout
 from .elnes_panel import ElnesPanel
 from .map_display import MapDisplayPanel
+from .ratio_panel import RatioPanel
 from .mpl_canvas import ImageCanvas, SpectrumCanvas
 
 
@@ -460,6 +461,10 @@ class RoiTab(QWidget):
         self._panel_scroll.setWidgetResizable(True)
         self._panel_scroll.setWidget(self.panel)
         self.right_tabs.addTab(self._panel_scroll, "ROI-Karte")
+        self.ratio_panel = RatioPanel(
+            lambda: self.session, lambda *a, **k: self.run_async(*a, **k),
+            self.log, roi_mode=True, is_busy=lambda: self.is_busy())
+        self.right_tabs.addTab(self.ratio_panel, "Verhältnisse")
         self.elnes_panel = ElnesPanel(lambda: self.session, self.log,
                                       elements_provider=self._model_elements)
         self.elnes_panel.on_hold = self._after_elnes_hold
@@ -584,6 +589,8 @@ class RoiTab(QWidget):
             self._current = None
         self._update_buttons()
         self._update_boxes()
+        # Verhaeltnisse: ROI-Auswahl (Pixelkarten) und Status angleichen.
+        self.ratio_panel.mark_dirty()
 
     def _update_buttons(self) -> None:
         has_target = self._current is not None or self._rect is not None
@@ -621,6 +628,7 @@ class RoiTab(QWidget):
             self._rect = None
             r = roimod.get(self.session, name)
             self.lbl.setText(self._roi_summary(r))
+            self.ratio_panel.set_roi(name)
         self._load_tl_widgets()
         self._update_buttons()
         self._update_boxes()
@@ -1532,6 +1540,7 @@ class RoiTab(QWidget):
             self._replot()
         self.elnes_panel.refresh()      # Status „≠ Einstellungen“
         self._update_recipe_status()    # Modell-Bindung des ELNES-Rezepts
+        self.ratio_panel.mark_dirty()
 
     def _ensure_whole(self) -> None:
         """ROI „Gesamte Karte“ automatisch anlegen, sobald es Ganzkarten-Fits
@@ -1612,6 +1621,7 @@ class RoiTab(QWidget):
         self.cfg_model_combo.blockSignals(True)
         self.cfg_model_combo.clear()
         self.cfg_model_combo.blockSignals(False)
+        self.ratio_panel.reset()
 
     def refresh_after_load(self) -> None:
         self._current = None
@@ -1634,3 +1644,4 @@ class RoiTab(QWidget):
         else:
             self._update_recipe_status()
         self.elnes_panel.refresh()
+        self.ratio_panel.reset()

@@ -1387,6 +1387,100 @@ abgeleitet und angezeigt).
 
 ---
 
+## 8d. Verhältniskarten — Homogenität zeigen und Proben vergleichen (Unterreiter *Verhältnisse*)
+
+Um die **gleichmäßige Verteilung** der Elemente zu zeigen, sind Verhältnisse
+(z. B. **N/Mo**, **S/Mo**) oft aussagekräftiger als einzelne at%-Karten: Dicke,
+I₀ und Probenmenge kürzen sich heraus, und der Wert ist direkt eine
+Stöchiometrie. Den Unterreiter **„Verhältnisse“** gibt es zweimal:
+
+- im Reiter **Quantifizierung** (neben „Karten“) — Datenquelle **ganze Karte**,
+- im Reiter **ROI** (neben „ROI-Karte“) — Datenquelle die **Pixelkarten einer
+  ROI** (folgt der Auswahl in der ROI-Liste).
+
+**Grundregel: Zähler und Nenner kommen immer aus demselben Modell.** Beide
+Kanten teilen sich dann Untergrund, Fitbereich und Kanten-Überlapp. N/Mo
+also aus dem Modell mit Mo+N, S/Mo aus dem Modell mit Mo+S — nie Mo aus dem
+einen und N aus dem anderen Modell (dafür ist der Reiter *Kombinieren*, §8c).
+
+### Ablauf
+
+1. **Modell**, **Zähler** und **Nenner** wählen (⇄ tauscht).
+2. Optional **„k-Faktoren der Kalibrierung anwenden“** (nur wenn das Modell eine
+   aktive Kalibrierung hat, §7): Verhältnis × k_Zähler/k_Nenner.
+3. **Nenner-Schwelle** (Standard 10 % des Medians): Pixel mit fast verschwindendem
+   Nenner (Vakuum, Poren, Schutzschicht) werden verworfen — dort explodiert das
+   Verhältnis. Pixel-Ausschluss (§7) und bei ROIs das t/λ-Fenster gelten zusätzlich.
+4. Optional **Glätten** (n×n): glättet die **Intensitäten vor dem Teilen** —
+   nie das Verhältnis selbst (ein Verhältnis verrauschter Größen ist schief
+   verteilt).
+5. **Normierung** wählen:
+   - **keine** — das Verhältnis selbst;
+   - **auf eigenen Wert ΣZ/ΣN** — die Karte liegt um 1 und zeigt die relative
+     Abweichung jedes Pixels vom Mittel (Homogenität);
+   - **auf Referenzwert** — teilt durch eine Zahl, z. B. das mittlere N/Mo der
+     Zielprobe. Normiert man zwei Proben auf **denselben** Referenzwert, liegen
+     sie auf einer Skala: 1 = Referenz.
+6. **„Berechnen“** → Vorschau mit Kennzahlen, **„Festhalten“** übernimmt sie in
+   die Liste (wird mit der Session gespeichert).
+
+Der **Mittelwert** einer Karte wird als **Verhältnis der Summen ΣZ/ΣN** über die
+gültigen Pixel angegeben — robuster als der Mittelwert der Pixelverhältnisse,
+weil einzelne verrauschte Pixel weniger Gewicht bekommen.
+
+### Homogenität: Streuung gegen Pixelrauschen
+
+Eine Farbkarte allein beweist keine Homogenität — jede Karte streut. Das Programm
+vergleicht deshalb zwei Zahlen (immer auf den **ungeglätteten** Pixeln):
+
+- **Streuung der Pixel**: robuste relative Streuung (1,4826·MAD/Median),
+- **Pixelrauschen**: aus den Differenzen **benachbarter** Pixel geschätzt
+  (modellfrei; glatte räumliche Änderungen fallen dabei heraus).
+
+**Streuung/Rauschen ≈ 1** → die Karte ist **im Rahmen des Rauschens homogen**.
+**Deutlich > 1** (Grenze im Programm: 1,3) → es gibt **räumliche Variation**
+(Gradienten, Domänen, Dickeneffekte …). Zusätzlich wird die aus den Fit-σ
+erwartete Streuung angezeigt — nur als Zusatzinfo: die Fit-Unsicherheiten von
+HyperSpy berücksichtigen die Kopplung an den Untergrund nicht und fallen meist
+zu klein aus.
+
+### Zwei Proben vergleichen (z. B. Ausgangs- und Zielzustand)
+
+1. In der **Referenz-Session** (Zielzustand) das Verhältnis berechnen,
+   **festhalten** und die **Session speichern**.
+2. In der **Proben-Session** dasselbe Verhältnis (gleiches Modell-Rezept,
+   gleiche k-Einstellung) wählen, **„Auf Referenzwert“** →
+   **„Referenz aus Session-Ordner …“** → Referenz-Session wählen. Gelesen wird
+   nur deren `ratios.json`, keine Daten. Wert und Herkunft (Session, Eintrag,
+   Datum) werden übernommen; passt Zähler/Nenner oder die k-Einstellung nicht,
+   gibt es eine Rückfrage.
+3. In der Referenz-Session ebenfalls **auf Referenzwert** normieren (über
+   **„Als Referenz verwenden“** auf ihren eigenen Eintrag) → Zielzustand ≈ 1.
+4. In beiden Sessions dieselbe **„Feste Skala“** (z. B. 0 … 1,5) einstellen —
+   sie gilt auch im Figuren-Editor und im Übersichtsbild-Overlay.
+
+„Als Referenz verwenden“ funktioniert auch innerhalb einer Session, z. B. um eine
+ROI auf eine andere zu beziehen.
+
+> ⚠️ Ein normierter Wert über 0 auf einer Probe **ohne** das Element ist nicht
+> automatisch echtes Signal: Überlappende Kanten (z. B. N-K unter Mo-M₂,₃) können
+> eine Untergrenze der Methode erzeugen. Für solche Vergleiche eine Probe ohne das
+> Element als Gegenprobe mitzeigen oder das Modell mit Referenzspektrum (§11)
+> verwenden.
+
+### Festgehaltene Verhältnisse
+
+Ein Eintrag speichert Rezept (Quelle, Modell, Zähler/Nenner, k, Schwelle,
+Glätten, Normierung samt Herkunft), Kennzahlen, die Karten (Roh-Verhältnis und
+normiert) und Herkunfts-Stempel des Modells. **Status**: *aktuell* / *veraltet*
+(Modell neu gefittet → „Neu berechnen“, Name bleibt) / *Quelle fehlt*. Ein neuer
+Referenzwert ersetzt den Eintrag mit demselben Rezept. **„CSV …“** schreibt alle
+Einträge mit Kennzahlen. In der **Auswertungs-Zusammenfassung** (§9a) erscheinen
+die Verhältnisse als eigene Tabelle und im Methods-Textbaustein. Gespeichert
+als `ratios.json` + `ratios/<id>/` im Session-Ordner.
+
+---
+
 ## 9. Session speichern / laden
 
 - **Datei → Session speichern** (Strg+S) — beim **ersten Mal** wird ein

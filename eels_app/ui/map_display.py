@@ -21,6 +21,7 @@ import numpy as np
 from PyQt5.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -43,6 +44,16 @@ EXCLUSION_TOOLTIP = (
     "Karten-Reiter und wird mit der Session gespeichert: Anzeige,\n"
     "Mittelwerte, summary.csv, Dicken-Trend-Fit, Dicke-Korrelation,\n"
     "Kalibrierung (k-Faktoren), Anker/Konsistenz und Uebersichtsbild-Overlay.")
+
+
+def _set_layout_visible(layout, visible: bool) -> None:
+    """Alle Widgets einer (verschachtelten) Layout-Zeile ein-/ausblenden."""
+    for i in range(layout.count()):
+        item = layout.itemAt(i)
+        if item.widget() is not None:
+            item.widget().setVisible(visible)
+        elif item.layout() is not None:
+            _set_layout_visible(item.layout(), visible)
 
 
 def smooth_display(maps: dict, window) -> dict:
@@ -192,8 +203,12 @@ class MapDisplayPanel(QWidget):
                  thickness_provider: Optional[Callable] = None,
                  model_provider: Optional[Callable[[], str]] = None,
                  exclusion_provider: Optional[Callable] = None,
+                 compact: bool = False,
                  parent: QWidget = None) -> None:
         super().__init__(parent)
+        # compact: ohne Element-Auswahl/at%-Renorm, Glätten, Dicken-Normierung
+        # und RGB (z. B. fuer Verhaeltniskarten, die schon fertig gerechnet sind).
+        self._compact = bool(compact)
         # exclusion_provider(shape) -> Behalten-Maske (True = behalten) oder None
         self._exclusion_provider = exclusion_provider or (lambda shape: None)
         # Vom Hauptfenster gesetzt: oeffnet den Ausschluss-Editor.
@@ -239,6 +254,24 @@ class MapDisplayPanel(QWidget):
                                   "Karten (scrollbar).")
         self.spin_cols.valueChanged.connect(self._replot)
         disp.addWidget(self.spin_cols)
+        self.chk_fixed = QCheckBox("Feste Skala:")
+        self.chk_fixed.setToolTip(
+            "Farbskala fest von Min bis Max (hat Vorrang vor Perzentil/"
+            "Nullpunkt/gemeinsamer Skala). Fuer den direkten Vergleich zweier "
+            "Proben dieselben Grenzen eintragen. Wird in den Figuren-Editor "
+            "und ins Uebersichtsbild-Overlay uebernommen.")
+        self.chk_fixed.stateChanged.connect(self._replot)
+        disp.addWidget(self.chk_fixed)
+        self.spin_lo = QDoubleSpinBox()
+        self.spin_hi = QDoubleSpinBox()
+        for sp, val in ((self.spin_lo, 0.0), (self.spin_hi, 1.0)):
+            sp.setRange(-1e9, 1e9)
+            sp.setDecimals(4)
+            sp.setSingleStep(0.05)
+            sp.setValue(val)
+            sp.setKeyboardTracking(False)
+            sp.valueChanged.connect(self._on_fixed_changed)
+            disp.addWidget(sp)
         disp.addStretch(1)
         v.addLayout(disp)
 
@@ -257,6 +290,7 @@ class MapDisplayPanel(QWidget):
         elemrow.addWidget(self.chk_renorm)
         elemrow.addStretch(1)
         v.addLayout(elemrow)
+        self._elemrow = elemrow
 
         # Reihe 3: Kontrast, Maske, Massstab, Nullpunkt
         disp2 = QHBoxLayout()
@@ -307,6 +341,7 @@ class MapDisplayPanel(QWidget):
         trow, self.thick_combo, self.spin_tmin = build_thickness_norm_row(
             self._replot)
         v.addLayout(trow)
+        self._trow = trow
 
         # Reihe 4: RGB-Komposit
         rgbrow = QHBoxLayout()
@@ -326,6 +361,7 @@ class MapDisplayPanel(QWidget):
         rgbrow.addWidget(btn_single)
         rgbrow.addStretch(1)
         v.addLayout(rgbrow)
+        self._rgbrow = rgbrow
 
         # Reihe 5: Export
         row = QHBoxLayout()
@@ -351,6 +387,12 @@ class MapDisplayPanel(QWidget):
         self.lbl = QLabel("-")
         self.lbl.setWordWrap(True)
         v.addWidget(self.lbl)
+        if self._compact:
+            for lay in (self._elemrow, self._trow, self._rgbrow):
+                _set_layout_visible(lay, False)
+            self.chk_smooth.setChecked(False)
+            self.chk_smooth.hide()
+            self.spin_smooth.hide()
 
     # ------------------------------------------------------------------
     # Oeffentliche API
@@ -384,6 +426,8 @@ class MapDisplayPanel(QWidget):
             cb.setChecked(True)              # zuerst setzen, DANN verbinden
             cb.stateChanged.connect(self._replot)
             self._elem_check_host.addWidget(cb)
+            if self._compact:
+                cb.hide()
             self.elem_checks[el] = cb
 
     def _refresh_rgb_combos(self) -> None:
@@ -463,7 +507,8 @@ class MapDisplayPanel(QWidget):
             mask=self._compute_mask(),
             scalebar=self._scalebar_info(),
             zero_floor=self.chk_zero.isChecked(),
-            spec_extra=self._spec_extra())
+            spec_extra=self._spec_extra(),
+            fixed_limits=self.fixed_limits())
         if self._tn_active():
             base = label
         else:
@@ -544,6 +589,27 @@ class MapDisplayPanel(QWidget):
                                 f"{len(written)} Dateien geschrieben:\n{folder}")
 
     # -- Darstellungs-Helfer -----------------------------------------
+    def fixed_limits(self):
+        """``(vmin, vmax)`` der festen Skala oder None."""
+        if not self.chk_fixed.isChecked():
+            return None
+        lo, hi = float(self.spin_lo.value()), float(self.spin_hi.value())
+        return (lo, hi) if hi > lo else None
+
+    def set_fixed_limits(self, lo: float, hi: float, enabled: bool = True) -> None:
+        for sp, val in ((self.spin_lo, lo), (self.spin_hi, hi)):
+            sp.blockSignals(True)
+            sp.setValue(float(val))
+            sp.blockSignals(False)
+        if self.chk_fixed.isChecked() != bool(enabled):
+            self.chk_fixed.setChecked(bool(enabled))   # zeichnet neu
+        else:
+            self._replot()
+
+    def _on_fixed_changed(self, *_):
+        if self.chk_fixed.isChecked():
+            self._replot()
+
     def _clip(self):
         return (2, 98) if self.chk_percentile.isChecked() else None
 

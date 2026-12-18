@@ -197,6 +197,8 @@ def _render_maps(fig, spec, style) -> None:
             vmin = 0.0
 
     force_lo, force_hi = style.get("vmin"), style.get("vmax")
+    if force_lo is None and force_hi is None and spec.get("fixed_limits"):
+        force_lo, force_hi = spec["fixed_limits"]      # feste Skala der Anzeige
     # Hat das Overlay einen eigenen Farbbalken (Farbskala aus dem Karten-Reiter),
     # ersetzt er den Basisbild-Farbbalken (wie im Canvas).
     overlay_cbar = bool(overlay_image and overlay_image.get("colorbar"))

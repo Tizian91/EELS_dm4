@@ -112,6 +112,8 @@ class MainWindow(QMainWindow):
         self.quant_tab.open_exclusion = self.open_exclusion_dialog
         self.combine_tab.panel.open_exclusion = self.open_exclusion_dialog
         self.roi_tab.panel.open_exclusion = self.open_exclusion_dialog
+        self.quant_tab.ratio_panel.open_exclusion = self.open_exclusion_dialog
+        self.roi_tab.ratio_panel.open_exclusion = self.open_exclusion_dialog
         # Kanten-Inspektor im Pixel-Inspektor kann Elemente in den Quant-Tab
         # uebernehmen (→ Elemente / → Nur-Fit) und nutzt dessen Elementliste
         # fuer die Kantenmarker (auch ohne erstelltes Modell).
@@ -199,6 +201,7 @@ class MainWindow(QMainWindow):
         """Nach der Fit-Warteschlange: neue Ganzkarten-Fits und Pixelkarten
         im ROI-Reiter und im Kombinieren-Reiter sichtbar machen."""
         self.roi_tab.refresh_models()
+        self.quant_tab.ratio_panel.mark_dirty()
         self.combine_tab._refresh_model_combos()
         self.combine_tab.refresh_list()
 

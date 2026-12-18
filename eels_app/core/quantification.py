@@ -2198,6 +2198,34 @@ def _intensity_maps_from_model(model: Any) -> Dict[str, Any]:
     return per_element
 
 
+def _intensity_std_maps_from_model(model: Any) -> Dict[str, np.ndarray]:
+    """Fit-Standardabweichung der Intensitaet je Element (Master-Kante bzw.
+    MLLS-Referenz) als Array - Gegenstueck zu :func:`_intensity_maps_from_model`.
+    Elemente ohne verwertbare ``std`` fehlen im Ergebnis."""
+    out: Dict[str, np.ndarray] = {}
+    try:
+        edges = _edge_components(model)
+    except Exception:  # noqa: BLE001
+        return out
+    for edge in edges:
+        if getattr(edge.intensity, "twin", None) is not None:
+            continue
+        try:
+            std = np.asarray(edge.intensity.map["std"], dtype=float)
+        except Exception:  # noqa: BLE001
+            continue
+        el = edge.element
+        out[el] = np.hypot(out[el], std) if el in out else std
+    try:
+        from . import mlls
+        for el, (_imap, std) in mlls.reference_intensity_maps(model).items():
+            std = np.asarray(std, dtype=float)
+            out[el] = np.hypot(out[el], std) if el in out else std
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def element_intensity_maps(session: EELSSession) -> Dict[str, Any]:
     """Intensitaets-Karte je Element (Unterschalen summiert).
 
